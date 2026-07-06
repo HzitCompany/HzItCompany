@@ -1,10 +1,48 @@
-import { motion } from "motion/react";
-import { Clock } from "lucide-react";
+import { useState } from "react";
+import { motion, AnimatePresence } from "motion/react";
+import { Clock, ExternalLink } from "lucide-react";
 import { Seo } from "../components/Seo";
 import { CmsSlot } from "../components/cms/CmsBlocks";
 
+interface Project {
+  id: number;
+  title: string;
+  category: string;
+  tags: string[];
+  imageUrl: string;
+  projectUrl: string;
+  description: string;
+}
+
+const projects: Project[] = [
+  {
+    id: 1,
+    title: "Kalika Restaurant",
+    category: "Web Development",
+    tags: ["React", "Tailwind CSS", "Responsive Design", "UI/UX Design"],
+    imageUrl: "/kalika-restaurant.png",
+    projectUrl: "http://kalikaresturant.co.in",
+    description: "A premium website for a multi-cuisine restaurant featuring online menu browsing, table reservations, and contact details with a rich, responsive interface.",
+  },
+  {
+    id: 2,
+    title: "Jai Maa Ambe Fiber Workshop",
+    category: "Web Development",
+    tags: ["React", "Vite", "Tailwind CSS", "MSME Showcase"],
+    imageUrl: "/jai-maa-ambe.png",
+    projectUrl: "http://jaimaambe.in",
+    description: "An elegant business website showcasing high-quality fiber wedding stages, playground equipments, moldings, and steel fabrication works.",
+  },
+];
+
 export function Portfolio() {
+  const [activeCategory, setActiveCategory] = useState("All");
   const categories = ["All", "Web Development", "Mobile Apps", "Cloud Solutions", "UI/UX Design"];
+
+  const filteredProjects = projects.filter((project) => {
+    if (activeCategory === "All") return true;
+    return project.category === activeCategory;
+  });
 
   return (
     <div className="min-h-screen">
@@ -45,74 +83,122 @@ export function Portfolio() {
       </section>
 
       {/* Filter Section */}
-      <section className="py-12 bg-white border-b">
+      <section className="py-12 bg-white border-b sticky top-[72px] z-20 backdrop-blur-md bg-white/95">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex flex-wrap justify-center gap-4">
-            {categories.map((category) => (
-              <button
-                key={category}
-                type="button"
-                disabled
-                className="px-6 py-2.5 rounded-lg font-medium bg-white/70 backdrop-blur-sm text-gray-400 border border-gray-200 cursor-not-allowed"
-              >
-                {category}
-              </button>
-            ))}
+          <div className="flex flex-wrap justify-center gap-3">
+            {categories.map((category) => {
+              const isActive = activeCategory === category;
+              return (
+                <button
+                  key={category}
+                  type="button"
+                  onClick={() => setActiveCategory(category)}
+                  className={`px-6 py-2.5 rounded-xl font-semibold transition-all duration-200 ${
+                    isActive
+                      ? "bg-blue-600 text-white shadow-md shadow-blue-500/20"
+                      : "bg-gray-50 text-gray-600 border border-gray-200 hover:bg-gray-100"
+                  }`}
+                >
+                  {category}
+                </button>
+              );
+            })}
           </div>
         </div>
       </section>
 
-      {/* Coming Soon Section */}
-      <section className="py-20 bg-gray-50">
+      {/* Projects Grid Section */}
+      <section className="py-20 bg-gray-50 min-h-[500px]">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <motion.div
-            initial={{ opacity: 0, y: 30 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.6 }}
-            className="flex flex-col items-center justify-center text-center py-24"
-          >
-            <motion.div
-              animate={{ rotate: [0, 10, -10, 10, 0] }}
-              transition={{ duration: 3, repeat: Infinity, ease: "easeInOut" }}
-              className="mb-8 flex items-center justify-center w-24 h-24 rounded-2xl bg-gradient-to-br from-blue-600 to-blue-800 shadow-2xl"
-            >
-              <Clock size={44} className="text-white" />
-            </motion.div>
-
-            <motion.h2
-              initial={{ opacity: 0, y: 16 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2 }}
-              className="text-5xl md:text-6xl font-bold text-gray-900 font-poppins mb-4"
-            >
-              Coming Soon
-            </motion.h2>
-
-            <motion.p
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.35 }}
-              className="text-xl text-gray-500 max-w-xl mx-auto mb-10"
-            >
-              We are currently curating our best work. Our case studies and project showcases will be published here very soon.
-            </motion.p>
-
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              transition={{ delay: 0.5 }}
-              className="flex flex-wrap justify-center gap-3"
-            >
-              {["Web Development", "Mobile Apps", "Cloud Solutions", "UI/UX Design"].map((tag) => (
-                <span
-                  key={tag}
-                  className="px-4 py-2 rounded-full bg-blue-50 text-blue-700 text-sm font-medium border border-blue-100"
+          <AnimatePresence mode="wait">
+            {filteredProjects.length > 0 ? (
+              <motion.div
+                key="grid"
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8"
+              >
+                {filteredProjects.map((project) => (
+                  <motion.div
+                    key={project.id}
+                    layout
+                    initial={{ opacity: 0, y: 20 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    transition={{ duration: 0.4 }}
+                    className="flex"
+                  >
+                    <a
+                      href={project.projectUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="group flex flex-col w-full bg-white rounded-2xl overflow-hidden border border-gray-150 shadow-sm hover:shadow-xl hover:border-blue-500/20 hover:scale-[1.02] transition-all duration-300"
+                    >
+                      <div className="relative overflow-hidden aspect-video bg-gray-100 border-b border-gray-100">
+                        <img
+                          src={project.imageUrl}
+                          alt={project.title}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                        />
+                        <div className="absolute inset-0 bg-gradient-to-t from-gray-900/50 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-end p-4">
+                          <span className="text-white text-xs font-semibold bg-blue-600/90 backdrop-blur-sm px-3 py-1.5 rounded-lg flex items-center gap-1">
+                            Visit Website <ExternalLink size={12} />
+                          </span>
+                        </div>
+                      </div>
+                      <div className="p-6 flex flex-col flex-grow">
+                        <span className="text-xs font-bold text-blue-600 tracking-wider uppercase mb-2 block">
+                          {project.category}
+                        </span>
+                        <h3 className="text-xl font-bold text-gray-900 group-hover:text-blue-600 transition-colors mb-2 font-poppins flex items-center gap-2">
+                          {project.title}
+                          <ExternalLink size={16} className="text-gray-400 group-hover:text-blue-500 transition-colors" />
+                        </h3>
+                        <p className="text-gray-600 text-sm mb-6 line-clamp-3">
+                          {project.description}
+                        </p>
+                        <div className="flex flex-wrap gap-1.5 mt-auto">
+                          {project.tags.map((tag) => (
+                            <span
+                              key={tag}
+                              className="px-2.5 py-1 bg-gray-50 text-gray-600 rounded-lg text-xs font-semibold border border-gray-100"
+                            >
+                              {tag}
+                            </span>
+                          ))}
+                        </div>
+                      </div>
+                    </a>
+                  </motion.div>
+                ))}
+              </motion.div>
+            ) : (
+              <motion.div
+                key="empty"
+                initial={{ opacity: 0, y: 30 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.4 }}
+                className="flex flex-col items-center justify-center text-center py-20"
+              >
+                <div className="mb-6 flex items-center justify-center w-20 h-20 rounded-2xl bg-blue-50 border border-blue-100 text-blue-600">
+                  <Clock size={36} />
+                </div>
+                <h3 className="text-2xl font-bold text-gray-900 font-poppins mb-2">
+                  Coming Soon to {activeCategory}
+                </h3>
+                <p className="text-gray-500 max-w-md mb-8">
+                  We are curating projects for this category. They will be showcased here very soon.
+                </p>
+                <button
+                  onClick={() => setActiveCategory("All")}
+                  className="px-5 py-2.5 bg-blue-600 text-white font-semibold rounded-xl hover:bg-blue-700 transition-colors"
                 >
-                  {tag}
-                </span>
-              ))}
-            </motion.div>
-          </motion.div>
+                  View All Projects
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       </section>
 

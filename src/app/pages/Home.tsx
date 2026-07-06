@@ -10,6 +10,7 @@ import {
   CheckCircle2,
   Star,
   Clock,
+  ExternalLink,
 } from "lucide-react";
 import { ServiceCard } from "../components/ServiceCard";
 import { CTAButton } from "../components/CTAButton";
@@ -65,9 +66,24 @@ export function Home() {
   ];
 
   const portfolioProjects = [
-    { id: 1, title: "E-Commerce Platform", category: "Web Development" },
-    { id: 2, title: "Healthcare App", category: "Mobile Development" },
-    { id: 3, title: "Financial Dashboard", category: "Cloud Solutions" },
+    {
+      id: 1,
+      title: "Kalika Restaurant",
+      category: "Web Development",
+      tags: ["React", "Tailwind CSS", "UI/UX Design"],
+      imageUrl: "/kalika-restaurant.png",
+      projectUrl: "http://kalikaresturant.co.in",
+      description: "A premium website for a multi-cuisine restaurant featuring online menu browsing, table reservations, and contact details.",
+    },
+    {
+      id: 2,
+      title: "Jai Maa Ambe Fiber Workshop",
+      category: "Web Development",
+      tags: ["React", "Vite", "Tailwind CSS"],
+      imageUrl: "/jai-maa-ambe.png",
+      projectUrl: "http://jaimaambe.in",
+      description: "An elegant business website showcasing high-quality fiber wedding stages, playground equipments, moldings, and steel fabrication works.",
+    },
   ];
 
   return (
@@ -308,30 +324,59 @@ export function Home() {
             </p>
           </motion.div>
 
-          <motion.div
-            initial={{ opacity: 0, y: 24 }}
-            whileInView={{ opacity: 1, y: 0 }}
-            viewport={{ once: true }}
-            className="flex flex-col items-center justify-center py-20 px-8 rounded-3xl border-2 border-dashed border-gray-200 bg-gray-50"
-          >
-            <motion.div
-              animate={{ scale: [1, 1.08, 1] }}
-              transition={{ duration: 3, repeat: Infinity }}
-              className="w-20 h-20 rounded-2xl bg-blue-100 flex items-center justify-center mb-6"
-            >
-              <Clock size={36} className="text-blue-500" />
-            </motion.div>
-            <h3 className="text-2xl font-bold text-gray-900 font-poppins">Portfolio Coming Soon</h3>
-            <p className="mt-3 text-gray-500 max-w-md text-center">
-              Our portfolio is being curated. Exciting case studies and project showcases are on their way!
-            </p>
-            <Link
-              to="/portfolio"
-              className="mt-6 inline-flex items-center gap-2 rounded-xl bg-blue-600 px-6 py-3 text-white font-semibold hover:bg-blue-700 transition-colors"
-            >
-              Visit Portfolio <ArrowRight size={18} />
-            </Link>
-          </motion.div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-5xl mx-auto">
+            {portfolioProjects.map((project) => (
+              <motion.div
+                key={project.id}
+                initial={{ opacity: 0, y: 24 }}
+                whileInView={{ opacity: 1, y: 0 }}
+                viewport={{ once: true }}
+                className="flex"
+              >
+                <a
+                  href={project.projectUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="group flex flex-col w-full bg-white rounded-2xl overflow-hidden border border-gray-150 shadow-sm hover:shadow-xl hover:border-blue-500/20 hover:scale-[1.01] transition-all duration-300"
+                >
+                  <div className="relative overflow-hidden aspect-video bg-gray-100 border-b border-gray-100">
+                    <img
+                      src={project.imageUrl}
+                      alt={project.title}
+                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-500"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-gray-900/50 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-end p-4">
+                      <span className="text-white text-xs font-semibold bg-blue-600/90 backdrop-blur-sm px-3 py-1.5 rounded-lg flex items-center gap-1">
+                        Visit Website <ExternalLink size={12} />
+                      </span>
+                    </div>
+                  </div>
+                  <div className="p-6 flex flex-col flex-grow">
+                    <span className="text-xs font-bold text-blue-600 tracking-wider uppercase mb-2 block">
+                      {project.category}
+                    </span>
+                    <h3 className="text-xl font-bold text-gray-900 group-hover:text-blue-600 transition-colors mb-2 font-poppins flex items-center gap-2">
+                      {project.title}
+                      <ExternalLink size={16} className="text-gray-400 group-hover:text-blue-500 transition-colors" />
+                    </h3>
+                    <p className="text-gray-600 text-sm mb-6 line-clamp-3">
+                      {project.description}
+                    </p>
+                    <div className="flex flex-wrap gap-1.5 mt-auto">
+                      {project.tags.map((tag) => (
+                        <span
+                          key={tag}
+                          className="px-2.5 py-1 bg-gray-50 text-gray-600 rounded-lg text-xs font-semibold border border-gray-100"
+                        >
+                          {tag}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                </a>
+              </motion.div>
+            ))}
+          </div>
 
           <div className="text-center mt-12">
             <CTAButton to="/portfolio">View All Projects</CTAButton>
