@@ -62,7 +62,7 @@ export function Home() {
     { value: "15+", label: "Projects Completed" },
     { value: "100%", label: "Client Satisfaction" },
     { value: "10+", label: "Team Members" },
-    { value: "3+", label: "Years Experience" },
+    { value: "1+", label: "Years Experience" },
   ];
 
   const portfolioProjects = [
