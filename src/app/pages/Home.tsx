@@ -59,10 +59,10 @@ export function Home() {
   ];
 
   const stats = [
-    { label: "Projects Completed" },
-    { label: "Client Satisfaction" },
-    { label: "Team Members" },
-    { label: "Years Experience" },
+    { value: "15+", label: "Projects Completed" },
+    { value: "100%", label: "Client Satisfaction" },
+    { value: "10+", label: "Team Members" },
+    { value: "3+", label: "Years Experience" },
   ];
 
   const portfolioProjects = [
@@ -221,11 +221,12 @@ export function Home() {
             {stats.map((stat, index) => (
               <div
                 key={index}
-                className="bg-white/10 backdrop-blur-lg rounded-2xl p-6 border border-white/20 flex flex-col items-center gap-2"
+                className="bg-white/10 backdrop-blur-lg rounded-2xl p-8 border border-white/15 flex flex-col items-center justify-center text-center shadow-lg hover:bg-white/15 transition-all duration-300"
               >
-                <Clock size={20} className="text-blue-300" />
-                <div className="text-sm font-bold text-blue-200 tracking-widest uppercase">Coming Soon</div>
-                <div className="text-gray-300 text-sm">{stat.label}</div>
+                <div className="text-4xl md:text-5xl font-extrabold text-white font-poppins mb-2 bg-gradient-to-r from-blue-200 to-white bg-clip-text text-transparent">
+                  {stat.value}
+                </div>
+                <div className="text-blue-100 text-sm font-medium tracking-wide uppercase text-center">{stat.label}</div>
               </div>
             ))}
           </motion.div>

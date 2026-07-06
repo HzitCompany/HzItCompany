@@ -207,10 +207,10 @@ export function Portfolio() {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="grid grid-cols-2 md:grid-cols-4 gap-8">
             {[
-              { label: "Projects Delivered" },
-              { label: "Happy Clients" },
-              { label: "Success Rate" },
-              { label: "Industry Awards" },
+              { value: "15+", label: "Projects Delivered" },
+              { value: "10+", label: "Happy Clients" },
+              { value: "99%", label: "Success Rate" },
+              { value: "2+", label: "Industry Awards" },
             ].map((stat, index) => (
               <motion.div
                 key={index}
@@ -218,11 +218,12 @@ export function Portfolio() {
                 whileInView={{ opacity: 1, y: 0 }}
                 viewport={{ once: true }}
                 transition={{ delay: index * 0.1 }}
-                className="bg-white/10 backdrop-blur-lg rounded-2xl p-6 border border-white/20 flex flex-col items-center gap-2"
+                className="bg-white/10 backdrop-blur-lg rounded-2xl p-8 border border-white/15 flex flex-col items-center justify-center text-center shadow-lg hover:bg-white/15 transition-all duration-300"
               >
-                <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-blue-300"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-                <div className="text-sm font-bold text-blue-200 tracking-widest uppercase">Coming Soon</div>
-                <div className="text-gray-300 text-sm text-center">{stat.label}</div>
+                <div className="text-4xl md:text-5xl font-extrabold text-white font-poppins mb-2 bg-gradient-to-r from-blue-200 to-white bg-clip-text text-transparent">
+                  {stat.value}
+                </div>
+                <div className="text-blue-100 text-sm font-medium tracking-wide uppercase text-center">{stat.label}</div>
               </motion.div>
             ))}
           </div>
