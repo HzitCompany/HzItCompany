@@ -33,6 +33,24 @@ const projects: Project[] = [
     projectUrl: "http://jaimaambe.in",
     description: "An elegant business website showcasing high-quality fiber wedding stages, playground equipments, moldings, and steel fabrication works.",
   },
+  {
+    id: 3,
+    title: "Dynamic Classes",
+    category: "Web Development",
+    tags: ["React", "Tailwind CSS", "Education", "Responsive Design"],
+    imageUrl: "/dynamic-classes.png",
+    projectUrl: "https://dynamicclasses1v1.com",
+    description: "A modern educational platform website for Dynamic Classes offering courses, enrollment features, and an engaging interface designed to inspire learners.",
+  },
+  {
+    id: 4,
+    title: "Brewdipu Shop",
+    category: "Web Development",
+    tags: ["React", "E-Commerce", "Tailwind CSS", "UI/UX Design"],
+    imageUrl: "/brewdipu-shop.png",
+    projectUrl: "https://www.brewdipu.shop",
+    description: "A premium artisan e-commerce store for Brewdipu Shop, showcasing handcrafted brewed products with a seamless shopping experience and elegant product displays.",
+  },
 ];
 
 export function Portfolio() {
