@@ -51,6 +51,15 @@ const projects: Project[] = [
     projectUrl: "https://www.brewdipu.shop",
     description: "A premium artisan e-commerce store for Brewdipu Shop, showcasing handcrafted brewed products with a seamless shopping experience and elegant product displays.",
   },
+  {
+    id: 5,
+    title: "AURVYKO",
+    category: "Web Development",
+    tags: ["Next.js", "E-Commerce", "Luxury Brand", "UI/UX Design"],
+    imageUrl: "/aurvyko.png",
+    projectUrl: "https://www.aurvyko.com",
+    description: "A museum-grade luxury fragrance e-commerce house for AURVYKO — featuring a curated collection of five Eau de Parfum scents, small-batch composition, and an architectural shopping experience built for warm luxury.",
+  },
 ];
 
 export function Portfolio() {
