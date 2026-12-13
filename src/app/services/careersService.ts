@@ -2,7 +2,7 @@ import { supabase } from "../lib/supabase";
 import { getJson, postJson, resolveApiAuthToken } from "./apiClient";
 import type { CareerForm } from "./platformService";
 
-export type CareerUploadKind = "resume" | "cv";
+export type CareerUploadKind = "resume" | "cv" | "attachment";
 
 export type CreateCareerUploadUrlInput = {
   kind: CareerUploadKind;

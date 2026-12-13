@@ -24,16 +24,27 @@ import {
   Heading,
   Briefcase,
   Minus,
+  Link2,
+  Share2,
+  Upload,
 } from "lucide-react";
 
 import { Seo } from "../components/Seo";
 import { useAuth } from "../auth/AuthProvider";
 import { AdminShell } from "../components/admin/AdminShell";
-import { GHARCARE_20_ROLES, QUICK_QUESTION_PRESETS } from "../data/gharcareTemplate";
 import {
+  GHARCARE_20_ROLES,
+  OFFICIAL_2026_FORM_DESCRIPTION,
+  OFFICIAL_2026_FORM_FIELDS,
+  QUICK_QUESTION_PRESETS,
+} from "../data/gharcareTemplate";
+import {
+  clearAdminLegacyCareers,
   createAdminCareerDownloadUrl,
   createAdminCareerForm,
   createAdminNotification,
+  createAdminResumesDownloadUrlByPath,
+  deleteAdminCareerApplication,
   deleteAdminCareerForm,
   deleteAdminNotification,
   fetchAdminCareerForms,
@@ -72,6 +83,7 @@ const FIELD_TYPES: Array<{ value: CareerFieldType; label: string }> = [
   { value: "number", label: "Number" },
   { value: "url", label: "Link / URL" },
   { value: "date", label: "Date" },
+  { value: "file", label: "File Upload (PDF / Image)" },
   { value: "section", label: "Section Header" },
 ];
 
@@ -189,12 +201,14 @@ export function AdminCareers() {
   const [forms, setForms] = useState<CareerForm[]>([]);
   const [formsLoading, setFormsLoading] = useState(false);
   const [editingFormId, setEditingFormId] = useState<number | null>(null);
+  const [editingFormSlug, setEditingFormSlug] = useState<string | null>(null);
   const [draft, setDraft] = useState<UpsertCareerFormInput>(makeEmptyFormDraft);
   const [deptGroups, setDeptGroups] = useState<DeptGroup[]>(makeStarterDeptGroups);
   const [focusedFieldId, setFocusedFieldId] = useState<string | null>(null);
   const [savingForm, setSavingForm] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [copiedFormId, setCopiedFormId] = useState<number | null>(null);
+  const [copiedBuilderLink, setCopiedBuilderLink] = useState(false);
   const [builderHighlight, setBuilderHighlight] = useState(false);
 
   const builderFormRef = useRef<HTMLFormElement | null>(null);
@@ -318,6 +332,7 @@ export function AdminCareers() {
   // Part 1 Handlers
   function startNewForm() {
     setEditingFormId(null);
+    setEditingFormSlug(null);
     setDraft(makeEmptyFormDraft());
     setDeptGroups(makeStarterDeptGroups());
     setFocusedFieldId(null);
@@ -328,30 +343,32 @@ export function AdminCareers() {
 
   function startGharCareTemplate() {
     setEditingFormId(null);
+    setEditingFormSlug(null);
     const clonedRoles = GHARCARE_20_ROLES.map((r) => ({ ...r }));
+    const clonedFields = OFFICIAL_2026_FORM_FIELDS.map((f) => ({
+      ...f,
+      options: f.options ? [...f.options] : undefined,
+    }));
     setDraft({
-      title: "GharCare Project – Recruitment Positions",
+      title: "HZ IT Company — Job Application Form (2026–27)",
       department: "All 4 Departments (20 Openings)",
       employmentType: "Full-time",
-      location: "India / Hybrid & On-site",
-      description:
-        "Select your preferred role from the dropdown across Technology & Development, Customer Support, Marketing & Growth, and Operations & Sales.",
+      location: "India / Work From Office, Remote & Hybrid",
+      description: OFFICIAL_2026_FORM_DESCRIPTION,
       isLive: true,
       deadline: "",
       roles: clonedRoles,
-      fields: QUICK_QUESTION_PRESETS.slice(0, 4).map((p) => ({
-        ...p.field,
-        id: p.key,
-      })),
+      fields: clonedFields,
     });
     setDeptGroups(groupRolesByDepartment(clonedRoles));
     setActiveTab("builder");
     setError(null);
-    focusBuilderTop("Loaded GharCare 20-Role Preset across 4 departments.");
+    focusBuilderTop("Loaded Official 8-Section 2026–27 Job Application Form with 20 Roles.");
   }
 
   function startEditForm(form: CareerForm) {
     setEditingFormId(form.id);
+    setEditingFormSlug(form.slug ?? null);
     const loadedRoles = Array.isArray(form.roles) ? form.roles : [];
     setDraft({
       title: form.title,
@@ -373,6 +390,7 @@ export function AdminCareers() {
 
   function duplicateForm(form: CareerForm) {
     setEditingFormId(null);
+    setEditingFormSlug(null);
     const clonedRoles = Array.isArray(form.roles) ? form.roles.map((r) => ({ ...r })) : [];
     setDraft({
       title: `${form.title} (Copy)`,
@@ -620,11 +638,13 @@ export function AdminCareers() {
     setSavingForm(true);
     try {
       if (editingFormId) {
-        await updateAdminCareerForm(editingFormId, payload);
+        const res = await updateAdminCareerForm(editingFormId, payload);
+        setEditingFormSlug(res.form?.slug ?? editingFormSlug);
         showSuccess(`Published/Updated "${payload.title}" — Dropdown roles & Part 2 filters synced.`);
       } else {
         const res = await createAdminCareerForm(payload);
         setEditingFormId(res.id);
+        setEditingFormSlug(res.form?.slug ?? null);
         showSuccess(
           payload.isLive
             ? `Published "${payload.title}"! Live on Careers & Home Notifications.`
@@ -677,11 +697,25 @@ export function AdminCareers() {
     }
   }
 
-  function copyFormLink(formId: number) {
-    const url = `${window.location.origin}/careers/apply/${formId}`;
+  function getFormShareUrl(idOrSlug: number | string) {
+    return `${window.location.origin}/careers/apply/${idOrSlug}`;
+  }
+
+  function copyFormLink(formId: number, slug?: string | null) {
+    const url = getFormShareUrl(slug || formId);
     navigator.clipboard?.writeText(url).catch(() => undefined);
     setCopiedFormId(formId);
+    showSuccess(`Copied shareable link: ${url}`);
     setTimeout(() => setCopiedFormId((curr) => (curr === formId ? null : curr)), 2000);
+  }
+
+  function copyBuilderShareLink() {
+    if (!editingFormId) return;
+    const url = getFormShareUrl(editingFormSlug || editingFormId);
+    navigator.clipboard?.writeText(url).catch(() => undefined);
+    setCopiedBuilderLink(true);
+    showSuccess(`Copied shareable link: ${url}`);
+    setTimeout(() => setCopiedBuilderLink(false), 2000);
   }
 
   // Part 2 Handlers
@@ -692,6 +726,42 @@ export function AdminCareers() {
       window.open(r.url, "_blank", "noopener,noreferrer");
     } catch (e: any) {
       setError(e?.message ?? "Failed to create download link");
+    }
+  }
+
+  async function downloadAttachmentByPath(path: string) {
+    setError(null);
+    try {
+      const r = await createAdminResumesDownloadUrlByPath(path);
+      window.open(r.url, "_blank", "noopener,noreferrer");
+    } catch (e: any) {
+      setError(e?.message ?? "Failed to download uploaded attachment");
+    }
+  }
+
+  async function handleDeleteApplication(row: any) {
+    if (!window.confirm(`Permanently remove application from "${row.full_name}"?`)) return;
+    setError(null);
+    try {
+      await deleteAdminCareerApplication(row.id);
+      if (detailRow?.id === row.id) setDetailRow(null);
+      showSuccess(`Removed application from "${row.full_name}".`);
+      await Promise.all([loadApplications(), loadForms()]);
+    } catch (e: any) {
+      setError(e?.message ?? "Failed to delete application");
+    }
+  }
+
+  async function handleClearLegacy() {
+    if (!window.confirm("Remove all legacy (pre-form-builder) applications from the database?")) return;
+    setError(null);
+    try {
+      const res = await clearAdminLegacyCareers();
+      setSelectedFormFilter("all");
+      showSuccess(`Removed ${res.deletedCount} legacy application(s).`);
+      await Promise.all([loadApplications(), loadForms()]);
+    } catch (e: any) {
+      setError(e?.message ?? "Failed to clear legacy applications");
     }
   }
 
@@ -985,8 +1055,8 @@ export function AdminCareers() {
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
-                            onClick={() => copyFormLink(form.id)}
-                            title="Copy direct link"
+                            onClick={() => copyFormLink(form.id, form.slug)}
+                            title="Copy shareable link"
                             className="rounded-lg border border-slate-200 p-1.5 text-slate-600 hover:bg-slate-50"
                           >
                             {copiedFormId === form.id ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
@@ -1129,6 +1199,62 @@ export function AdminCareers() {
                         className="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-900 outline-none focus:border-blue-600"
                       />
                     </div>
+                  </div>
+
+                  {/* Shareable Form Link Box */}
+                  <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0 flex items-center gap-2.5">
+                      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white">
+                        <Link2 size={15} />
+                      </span>
+                      <div className="min-w-0">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-blue-900">
+                          Shareable Candidate Form Link
+                        </div>
+                        {editingFormId ? (
+                          <div className="text-xs text-blue-800 truncate font-mono">
+                            {getFormShareUrl(editingFormSlug || editingFormId)}
+                          </div>
+                        ) : (
+                          <div className="text-xs text-slate-600">
+                            Click <strong>Publish Form</strong> or <strong>Save Draft</strong> above to generate a shareable candidate link.
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {editingFormId ? (
+                      <div className="flex flex-wrap items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={copyBuilderShareLink}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-blue-200 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-50"
+                        >
+                          {copiedBuilderLink ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                          {copiedBuilderLink ? "Copied!" : "Copy Link"}
+                        </button>
+                        <a
+                          href={`/careers/apply/${editingFormSlug || editingFormId}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-white border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                        >
+                          <ExternalLink size={13} /> Open
+                        </a>
+                        <a
+                          href={`https://wa.me/?text=${encodeURIComponent(
+                            `Apply now at HZ IT Company — ${draft.title || "Job Application"}: ${getFormShareUrl(
+                              editingFormSlug || editingFormId
+                            )}`
+                          )}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-700"
+                        >
+                          <Share2 size={13} /> WhatsApp
+                        </a>
+                      </div>
+                    ) : null}
                   </div>
                 </div>
               </div>
@@ -1600,16 +1726,28 @@ export function AdminCareers() {
                   Every form and its dropdown roles from Part 1 update here automatically for quick shortlisting.
                 </p>
               </div>
-              {selectedFormObj ? (
-                <button
-                  type="button"
-                  onClick={() => setPublishModalOpen(true)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 shadow-sm"
-                >
-                  <Megaphone size={14} />
-                  Publish Shortlist Notice
-                </button>
-              ) : null}
+              <div className="flex flex-wrap items-center gap-2">
+                {formFilters.legacyPositions.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={handleClearLegacy}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-rose-200 bg-rose-50 px-3.5 py-2.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                  >
+                    <Trash2 size={14} />
+                    Clear Legacy ({formFilters.legacyPositions.reduce((a, p) => a + p.total_count, 0)})
+                  </button>
+                ) : null}
+                {selectedFormObj ? (
+                  <button
+                    type="button"
+                    onClick={() => setPublishModalOpen(true)}
+                    className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-emerald-700 shadow-sm"
+                  >
+                    <Megaphone size={14} />
+                    Publish Shortlist Notice
+                  </button>
+                ) : null}
+              </div>
             </div>
 
             {/* Level 1: Forms */}
@@ -1902,13 +2040,23 @@ export function AdminCareers() {
                             </div>
                           </td>
                           <td className="px-4 py-3">
-                            <button
-                              type="button"
-                              onClick={() => setDetailRow(r)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                            >
-                              <Eye size={13} /> Inspect
-                            </button>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setDetailRow(r)}
+                                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                              >
+                                <Eye size={13} /> Inspect
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteApplication(r)}
+                                title="Delete application"
+                                className="inline-flex items-center rounded-lg border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -2119,20 +2267,40 @@ export function AdminCareers() {
                   <div>
                     <div className="text-xs font-bold uppercase text-slate-500 mb-2">Custom Form Answers</div>
                     <div className="divide-y divide-slate-100 rounded-xl border border-slate-200">
-                      {Object.entries(detailRow.answers).map(([k, entry]: [string, any]) => (
-                        <div key={k} className="p-3">
-                          <div className="text-xs font-semibold text-slate-500">{entry?.label ?? k}</div>
-                          <div className="mt-0.5 text-sm text-slate-900 whitespace-pre-wrap">
-                            {Array.isArray(entry?.value)
-                              ? entry.value.join(", ")
-                              : typeof entry?.value === "boolean"
-                                ? entry.value
-                                  ? "Yes"
-                                  : "No"
-                                : String(entry?.value ?? "—")}
+                      {Object.entries(detailRow.answers).map(([k, entry]: [string, any]) => {
+                        const isFileEntry =
+                          entry?.type === "file" ||
+                          (typeof entry?.value === "string" && entry.value.startsWith("career/"));
+                        return (
+                          <div key={k} className="p-3">
+                            <div className="text-xs font-semibold text-slate-500">{entry?.label ?? k}</div>
+                            {isFileEntry && typeof entry?.value === "string" && entry.value ? (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                                <span className="text-xs text-slate-600 font-mono truncate max-w-xs">
+                                  {entry?.fileName || entry.value.split("/").pop()}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => downloadAttachmentByPath(entry.value)}
+                                  className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                                >
+                                  <Download size={12} /> Download File
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="mt-0.5 text-sm text-slate-900 whitespace-pre-wrap">
+                                {Array.isArray(entry?.value)
+                                  ? entry.value.join(", ")
+                                  : typeof entry?.value === "boolean"
+                                    ? entry.value
+                                      ? "Yes"
+                                      : "No"
+                                    : String(entry?.value ?? "—")}
+                              </div>
+                            )}
                           </div>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   </div>
                 ) : null}
@@ -2326,6 +2494,11 @@ export function AdminCareers() {
                             {n}
                           </span>
                         ))}
+                      </div>
+                    ) : f.type === "file" ? (
+                      <div className="rounded-xl border border-dashed border-slate-300 bg-slate-50 px-3 py-3 text-xs text-slate-500 flex items-center gap-2">
+                        <Upload size={14} className="text-blue-600" />
+                        <span>{f.helpText || "Upload PDF / Document / Image file"}</span>
                       </div>
                     ) : f.type === "textarea" ? (
                       <div className="h-14 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-400">

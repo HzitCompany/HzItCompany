@@ -13,10 +13,17 @@ import { type CareerFormField, type CareerFormRole, validateAndSanitizeCustomAns
 
 export const careersRouter = Router();
 
-const allowedMimeTypes = new Set([
+const allowedDocumentMimeTypes = new Set([
   "application/pdf",
   "application/msword",
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+]);
+
+const allowedAttachmentMimeTypes = new Set([
+  ...allowedDocumentMimeTypes,
+  "image/png",
+  "image/jpeg",
+  "image/webp"
 ]);
 
 function fileExtensionForMime(mime: string) {
@@ -27,6 +34,12 @@ function fileExtensionForMime(mime: string) {
       return "doc";
     case "application/vnd.openxmlformats-officedocument.wordprocessingml.document":
       return "docx";
+    case "image/png":
+      return "png";
+    case "image/jpeg":
+      return "jpg";
+    case "image/webp":
+      return "webp";
     default:
       return undefined;
   }
@@ -132,7 +145,7 @@ careersRouter.get("/my-applications", requireAuth, async (req: AuthedRequest, re
 
 const createUploadUrlSchema = z
   .object({
-    kind: z.enum(["resume", "cv"]),
+    kind: z.enum(["resume", "cv", "attachment"]),
     fileName: z.string().min(1).max(200),
     fileType: z.string().min(1).max(120),
     fileSize: z.number().int().positive()
@@ -151,8 +164,15 @@ careersRouter.post("/upload-url", requireAuth, async (req: AuthedRequest, res, n
 
     const { fileName, fileType, fileSize, kind } = parsed.data;
 
-    if (!allowedMimeTypes.has(fileType)) {
-      throw new HttpError(400, "Unsupported file type. Upload PDF, DOC, or DOCX.", true);
+    const allowed = kind === "attachment" ? allowedAttachmentMimeTypes : allowedDocumentMimeTypes;
+    if (!allowed.has(fileType)) {
+      throw new HttpError(
+        400,
+        kind === "attachment"
+          ? "Unsupported file type. Upload PDF, DOC, DOCX, PNG, JPG, or WEBP."
+          : "Unsupported file type. Upload PDF, DOC, or DOCX.",
+        true
+      );
     }
 
     if (fileSize > env.CAREER_UPLOAD_MAX_BYTES) {
@@ -260,12 +280,14 @@ careersRouter.post("/apply", requireAuth, async (req: AuthedRequest, res, next) 
     if (cleanFullName.length < 2) throw new HttpError(400, "Full name is required", true);
     if (cleanPhone.length < 8) throw new HttpError(400, "Valid phone number is required", true);
 
+    const allowedPrefix = `career/${userId}/`;
+
     // Resolve custom form if formId is supplied (authoritative server-side lookup)
     let formId: number | null = null;
     let formTitle: string | null = null;
     let resolvedPosition = parsed.data.position ? sanitizePlainText(parsed.data.position) : "";
     let selectedDepartment: string | null = null;
-    let customAnswers: Record<string, { label: string; value: string | boolean | string[] }> = {};
+    let customAnswers: Record<string, { label: string; value: string | boolean | string[]; filePath?: string }> = {};
 
     if (parsed.data.formId) {
       const formRows = await query<{
@@ -306,7 +328,7 @@ careersRouter.post("/apply", requireAuth, async (req: AuthedRequest, res, next) 
       }
 
       const fields = Array.isArray(form.fields) ? form.fields : [];
-      const validatedAnswers = validateAndSanitizeCustomAnswers(fields, parsed.data.answers);
+      const validatedAnswers = validateAndSanitizeCustomAnswers(fields, parsed.data.answers, allowedPrefix);
       if (!validatedAnswers.ok) {
         throw new HttpError(400, validatedAnswers.error, true);
       }
@@ -316,8 +338,6 @@ careersRouter.post("/apply", requireAuth, async (req: AuthedRequest, res, next) 
     }
 
     // Validate mandatory Resume (file OR written text) and CV (file OR written text)
-    const allowedPrefix = `career/${userId}/`;
-
     let finalResumePath: string | null = null;
     let finalResumeText: string | null = null;
     if (parsed.data.resumeMode === "text") {

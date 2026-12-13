@@ -115,6 +115,7 @@ export type CareerFieldType =
   | "url"
   | "date"
   | "scale"
+  | "file"
   | "section";
 
 export type CareerFormField = {
@@ -295,6 +296,16 @@ export async function fetchPublicNotifications(limit = 50) {
 
 export async function updateAdminCareerStatus(id: number, status: CareerApplicationStatus) {
   return patchJson<{ status: CareerApplicationStatus }, { ok: true }>(`/api/admin/careers/${id}`, { status });
+}
+
+/** Permanently delete a single career application and its uploaded storage objects. */
+export async function deleteAdminCareerApplication(id: number) {
+  return deleteJson<{ ok: true }>(`/api/admin/careers/${id}`);
+}
+
+/** Permanently remove all legacy (pre-form-builder) career applications. */
+export async function clearAdminLegacyCareers() {
+  return deleteJson<{ ok: true; deletedCount: number }>("/api/admin/careers/legacy/clear");
 }
 
 export async function createAdminCareerDownloadUrl(

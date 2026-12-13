@@ -13,6 +13,8 @@ import {
   FileCheck2,
   Mail,
   MessageCircle,
+  Copy,
+  Check,
 } from "lucide-react";
 
 import { Seo } from "../components/Seo";
@@ -41,6 +43,15 @@ export function Careers() {
   const [q, setQ] = useState("");
   const [department, setDepartment] = useState("all");
   const [myApps, setMyApps] = useState<MyCareerApplication[]>([]);
+  const [copiedFormId, setCopiedFormId] = useState<number | null>(null);
+
+  function copyFormShareLink(form: CareerForm) {
+    const slugOrId = form.slug || form.id;
+    const url = `${window.location.origin}/careers/apply/${slugOrId}`;
+    navigator.clipboard?.writeText(url).catch(() => undefined);
+    setCopiedFormId(form.id);
+    window.setTimeout(() => setCopiedFormId((curr) => (curr === form.id ? null : curr)), 2000);
+  }
 
   // If linked with ?form=<id>, route directly to the login-gated fill-up page
   useEffect(() => {
@@ -353,26 +364,47 @@ export function Careers() {
                       ) : null}
                     </div>
 
-                    <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
+                    <div className="mt-6 pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2.5">
                       <div className="text-xs text-slate-500">
                         Resume &amp; CV required • {(form.fields ?? []).length} question{(form.fields ?? []).length === 1 ? "" : "s"}
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={deadlinePassed}
-                        onClick={() => guardNavigate(`/careers/apply/${form.id}`)}
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm transition-all"
-                      >
-                        {deadlinePassed
-                          ? "Closed"
-                          : isAuthed
-                            ? Array.isArray(form.roles) && form.roles.filter((r) => r.isActive).length > 0
-                              ? "Open Form & Choose Role"
-                              : "Fill Form"
-                            : "Sign In & Apply"}
-                        {!deadlinePassed ? <ArrowRight size={14} /> : null}
-                      </button>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => copyFormShareLink(form)}
+                          title="Copy shareable link for this form"
+                          className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
+                        >
+                          {copiedFormId === form.id ? (
+                            <>
+                              <Check size={13} className="text-emerald-600" />
+                              <span className="text-emerald-700">Copied</span>
+                            </>
+                          ) : (
+                            <>
+                              <Copy size={13} />
+                              <span>Copy Link</span>
+                            </>
+                          )}
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={deadlinePassed}
+                          onClick={() => guardNavigate(`/careers/apply/${form.slug || form.id}`)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm transition-all"
+                        >
+                          {deadlinePassed
+                            ? "Closed"
+                            : isAuthed
+                              ? Array.isArray(form.roles) && form.roles.filter((r) => r.isActive).length > 0
+                                ? "Open Form & Choose Role"
+                                : "Fill Form"
+                              : "Sign In & Apply"}
+                          {!deadlinePassed ? <ArrowRight size={14} /> : null}
+                        </button>
+                      </div>
                     </div>
                   </motion.div>
                 );

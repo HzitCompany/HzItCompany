@@ -12,6 +12,7 @@ export const careerFieldTypeSchema = z.enum([
   "url",
   "date",
   "scale",
+  "file",
   "section",
 ]);
 
@@ -119,17 +120,32 @@ export function sanitizeFieldDefinitions(fields: CareerFormField[]): CareerFormF
 
 export function validateAndSanitizeCustomAnswers(
   fields: CareerFormField[],
-  rawAnswers: Record<string, unknown> | undefined
+  rawAnswers: Record<string, unknown> | undefined,
+  allowedFilePrefix?: string
 ):
-  | { ok: true; answers: Record<string, { label: string; value: string | boolean | string[] }> }
+  | { ok: true; answers: Record<string, { label: string; value: string | boolean | string[]; filePath?: string }> }
   | { ok: false; error: string } {
   const input = rawAnswers ?? {};
-  const result: Record<string, { label: string; value: string | boolean | string[] }> = {};
+  const result: Record<string, { label: string; value: string | boolean | string[]; filePath?: string }> = {};
 
   for (const field of fields) {
     if (field.type === "section") continue;
 
     const raw = input[field.id];
+
+    if (field.type === "file") {
+      const pathStr = typeof raw === "string" ? raw.trim() : "";
+      if (field.required && !pathStr) {
+        return { ok: false, error: `Please upload a file for "${field.label}".` };
+      }
+      if (pathStr) {
+        if (pathStr.includes("..") || (allowedFilePrefix && !pathStr.startsWith(allowedFilePrefix))) {
+          return { ok: false, error: `Invalid file path for "${field.label}".` };
+        }
+        result[field.id] = { label: field.label, value: pathStr, filePath: pathStr };
+      }
+      continue;
+    }
 
     if (field.type === "checkbox") {
       const checked = raw === true || raw === "true" || raw === "yes" || raw === "1";

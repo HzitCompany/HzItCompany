@@ -947,6 +947,74 @@ adminRouter.patch("/admin/careers/:id", requireAuth, requireAdmin, async (req: A
   }
 });
 
+adminRouter.delete("/admin/careers/legacy/clear", requireAuth, requireAdmin, async (_req: AuthedRequest, res, next) => {
+  try {
+    const rows = await query<{ id: number; submission_id: number | null; resume_path: string | null; cv_path: string | null }>(
+      "delete from career_applications where form_id is null returning id, submission_id, resume_path, cv_path"
+    );
+    const submissionIds = rows.map((r) => r.submission_id).filter((id): id is number => Number.isFinite(id));
+    if (submissionIds.length > 0) {
+      await query("delete from submissions where id = any($1::bigint[])", [submissionIds]).catch(() => undefined);
+    }
+    await query("delete from submissions where type = 'career' and (data->>'formId') is null").catch(() => undefined);
+
+    const filePaths = rows
+      .flatMap((r) => [r.resume_path, r.cv_path])
+      .filter((p): p is string => Boolean(p && p.startsWith("career/")));
+    if (filePaths.length > 0) {
+      try {
+        const supabase = getSupabaseAdmin();
+        await supabase.storage.from(getResumesBucketId()).remove(filePaths);
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    return res.json({ ok: true, deletedCount: rows.length });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+adminRouter.delete("/admin/careers/:id", requireAuth, requireAdmin, async (req: AuthedRequest, res, next) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isFinite(id) || id <= 0) return res.status(400).json({ ok: false, error: "Invalid id" });
+
+    const rows = await query<{ id: number; submission_id: number | null; resume_path: string | null; cv_path: string | null; answers: Record<string, any> }>(
+      "delete from career_applications where id = $1 returning id, submission_id, resume_path, cv_path, answers",
+      [id]
+    );
+    const deleted = rows[0];
+    if (!deleted?.id) return res.status(404).json({ ok: false, error: "Not found" });
+
+    if (deleted.submission_id) {
+      await query("delete from submissions where id = $1", [deleted.submission_id]).catch(() => undefined);
+    }
+
+    const answerPaths = deleted.answers
+      ? Object.values(deleted.answers)
+          .map((v: any) => (typeof v?.filePath === "string" ? v.filePath : null))
+          .filter((p): p is string => Boolean(p && p.startsWith("career/")))
+      : [];
+    const filePaths = [deleted.resume_path, deleted.cv_path, ...answerPaths].filter(
+      (p): p is string => Boolean(p && p.startsWith("career/"))
+    );
+    if (filePaths.length > 0) {
+      try {
+        const supabase = getSupabaseAdmin();
+        await supabase.storage.from(getResumesBucketId()).remove(filePaths);
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    return res.json({ ok: true });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 const downloadUrlQuerySchema = z
   .object({
     kind: z.enum(["resume", "cv"]),

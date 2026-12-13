@@ -4,6 +4,11 @@ import path from "node:path";
 import { env } from "./env.js";
 import { pool } from "./db.js";
 import { logger } from "./logger.js";
+import {
+  OFFICIAL_2026_DESCRIPTION,
+  OFFICIAL_2026_FIELDS,
+  OFFICIAL_2026_ROLES,
+} from "./officialJobFormSeed.js";
 
 async function fileExists(filePath: string) {
   try {
@@ -121,98 +126,82 @@ export async function ensureCareerFeaturesSchema() {
     await pool.query(statement);
   }
 
-  // Seed GharCare Project – Recruitment Positions (20 roles across 4 departments) once if no forms exist yet.
-  const existingForms = await pool.query<{ n: string }>("select count(*)::text as n from career_forms");
-  if (Number(existingForms.rows[0]?.n ?? 0) === 0) {
-    const gharcareRoles = [
-      { id: "role_1", title: "Technical Lead / CTO", department: "Technology & Development", vacancies: 1, isActive: true },
-      { id: "role_2", title: "Android App Developer", department: "Technology & Development", vacancies: 1, isActive: true },
-      { id: "role_3", title: "Backend Developer", department: "Technology & Development", vacancies: 1, isActive: true },
-      { id: "role_4", title: "Frontend Web Developer", department: "Technology & Development", vacancies: 1, isActive: true },
-      { id: "role_5", title: "Full-Stack Developer", department: "Technology & Development", vacancies: 1, isActive: true },
-      { id: "role_6", title: "UI/UX Designer", department: "Technology & Development", vacancies: 1, isActive: true },
-      { id: "role_7", title: "QA / Software Tester", department: "Technology & Development", vacancies: 1, isActive: true },
-      { id: "role_8", title: "Customer Support Team Leader", department: "Customer Support", vacancies: 1, isActive: true },
-      { id: "role_9", title: "Inbound Calling Executive", department: "Customer Support", vacancies: 1, isActive: true },
-      { id: "role_10", title: "Outbound Calling Executive", department: "Customer Support", vacancies: 1, isActive: true },
-      { id: "role_11", title: "Email & Chat Support Executive", department: "Customer Support", vacancies: 1, isActive: true },
-      { id: "role_12", title: "Complaint & Booking Coordinator", department: "Customer Support", vacancies: 1, isActive: true },
-      { id: "role_13", title: "Digital Marketing Manager", department: "Marketing & Growth", vacancies: 1, isActive: true },
-      { id: "role_14", title: "Social Media Manager", department: "Marketing & Growth", vacancies: 1, isActive: true },
-      { id: "role_15", title: "Graphic Designer & Video Editor", department: "Marketing & Growth", vacancies: 1, isActive: true },
-      { id: "role_16", title: "Performance Marketing Specialist (Meta & Google Ads)", department: "Marketing & Growth", vacancies: 1, isActive: true },
-      { id: "role_17", title: "Operations Manager", department: "Operations & Sales", vacancies: 1, isActive: true },
-      { id: "role_18", title: "Vendor / Technician Onboarding Executive", department: "Operations & Sales", vacancies: 1, isActive: true },
-      { id: "role_19", title: "Verification & Training Executive", department: "Operations & Sales", vacancies: 1, isActive: true },
-      { id: "role_20", title: "Business Development Executive", department: "Operations & Sales", vacancies: 1, isActive: true },
-    ];
+  // Seed or upgrade the official 2026-27 8-section form so /careers always has the live official form when no other live form exists.
+  const existingOfficial = await pool.query<{ id: number; field_count: number; is_live: boolean; app_count: string }>(
+    `select cf.id,
+            coalesce(jsonb_array_length(coalesce(cf.fields, '[]'::jsonb)), 0)::int as field_count,
+            cf.is_live,
+            (select count(*)::text from career_applications ca where ca.form_id = cf.id) as app_count
+     from career_forms cf
+     where cf.slug = 'gharcare-project-recruitment-2026'
+     limit 1`
+  );
+  const liveFormsRow = await pool.query<{ n: string }>(
+    "select count(*)::text as n from career_forms where is_live = true"
+  );
+  const liveCount = Number(liveFormsRow.rows[0]?.n ?? 0);
 
-    const gharcareFields = [
-      {
-        id: "q_experience",
-        label: "Total Relevant Experience",
-        type: "select",
-        required: true,
-        options: ["Fresher / 0-1 Year", "1-2 Years", "2-4 Years", "4+ Years"],
-      },
-      {
-        id: "q_city",
-        label: "Current City & State",
-        type: "text",
-        required: true,
-        placeholder: "e.g. Patna, Bihar",
-      },
-      {
-        id: "q_linkedin",
-        label: "LinkedIn / Portfolio / GitHub URL",
-        type: "url",
-        required: false,
-        placeholder: "https://www.linkedin.com/in/...",
-      },
-      {
-        id: "q_joining",
-        label: "How soon can you join?",
-        type: "radio",
-        required: true,
-        options: ["Immediately", "Within 15 Days", "Within 30 Days", "Notice Period > 30 Days"],
-      },
-      {
-        id: "q_why_hire",
-        label: "Why should we hire you for this GharCare role?",
-        type: "textarea",
-        required: true,
-        placeholder: "Briefly describe your relevant experience and key achievements…",
-      },
-    ];
-
-    const insertedForm = await pool.query<{ id: number; title: string }>(
-      `insert into career_forms (
-        title, slug, department, employment_type, location, description, is_live, roles, fields
-      ) values ($1,$2,$3,$4,$5,$6,true,$7,$8)
-      on conflict (slug) do nothing
-      returning id, title`,
-      [
-        "GharCare Project – Recruitment Positions",
-        "gharcare-project-recruitment-2026",
-        "All 4 Departments (20 Openings)",
-        "Full-time",
-        "India / Hybrid & On-site",
-        "Select your preferred role from the 20 openings across Technology & Development, Customer Support, Marketing & Growth, and Operations & Sales. Note: These are HZ IT Company internal team roles.",
-        JSON.stringify(gharcareRoles),
-        JSON.stringify(gharcareFields),
-      ]
-    );
-
-    const seeded = insertedForm.rows[0];
-    if (seeded?.id) {
-      await pool.query(
-        `insert into notifications (type, title, message, form_id, is_published, metadata)
-         values ('career_form', $1, $2, $3, true, $4)`,
+  if (existingOfficial.rows.length === 0) {
+    if (liveCount === 0) {
+      const insertedForm = await pool.query<{ id: number; title: string }>(
+        `insert into career_forms (
+          title, slug, department, employment_type, location, description, is_live, roles, fields
+        ) values ($1,$2,$3,$4,$5,$6,true,$7,$8)
+        on conflict (slug) do nothing
+        returning id, title`,
         [
-          "GharCare Project Hiring: 20 Open Positions Live!",
-          "HZ IT Company is hiring across 4 departments (Technology & Development, Customer Support, Marketing & Growth, Operations & Sales). Click to select your role from the dropdown and apply.",
-          seeded.id,
-          JSON.stringify({ formTitle: seeded.title, rolesCount: 20 }),
+          "HZ IT Company — Job Application Form (2026–27)",
+          "gharcare-project-recruitment-2026",
+          "All 4 Departments (20 Openings)",
+          "Full-Time / Part-Time / Internship",
+          "India / Work From Office, Remote & Hybrid",
+          OFFICIAL_2026_DESCRIPTION,
+          JSON.stringify(OFFICIAL_2026_ROLES),
+          JSON.stringify(OFFICIAL_2026_FIELDS),
+        ]
+      );
+
+      const seeded = insertedForm.rows[0];
+      if (seeded?.id) {
+        await pool.query(
+          `insert into notifications (type, title, message, form_id, is_published, metadata)
+           values ('career_form', $1, $2, $3, true, $4)`,
+          [
+            "HZ IT Company Recruitment (2026–27): 20 Open Positions Live!",
+            "Apply for Available Positions across 4 departments (Technology & Development, Customer Support, Marketing & Growth, Operations & Sales). Click to fill out the official application form.",
+            seeded.id,
+            JSON.stringify({ formTitle: seeded.title, rolesCount: 20 }),
+          ]
+        );
+      }
+    }
+  } else {
+    const off = existingOfficial.rows[0];
+    // If no submissions exist yet and fields were minimal (< 10), upgrade to the 8-section 2026-27 form.
+    // Also ensure it is live when there are currently zero live forms.
+    if (Number(off.app_count ?? 0) === 0 && (off.field_count < 10 || liveCount === 0)) {
+      await pool.query(
+        `update career_forms
+         set title = $1,
+             department = $2,
+             employment_type = $3,
+             location = $4,
+             description = $5,
+             is_live = case when $8 = 0 then true else is_live end,
+             roles = case when jsonb_array_length(coalesce(fields, '[]'::jsonb)) < 10 then $6::jsonb else roles end,
+             fields = case when jsonb_array_length(coalesce(fields, '[]'::jsonb)) < 10 then $7::jsonb else fields end,
+             updated_at = now()
+         where id = $9`,
+        [
+          "HZ IT Company — Job Application Form (2026–27)",
+          "All 4 Departments (20 Openings)",
+          "Full-Time / Part-Time / Internship",
+          "India / Work From Office, Remote & Hybrid",
+          OFFICIAL_2026_DESCRIPTION,
+          JSON.stringify(OFFICIAL_2026_ROLES),
+          JSON.stringify(OFFICIAL_2026_FIELDS),
+          liveCount,
+          off.id,
         ]
       );
     }
@@ -271,6 +260,24 @@ const MIGRATIONS: { name: string; sql: string }[] = [
             AND is_nullable  = 'NO'
         ) THEN
           ALTER TABLE submissions ALTER COLUMN user_id DROP NOT NULL;
+        END IF;
+      END $$;
+    `
+  },
+  {
+    name: "remove_feb2026_legacy_career_apps",
+    sql: `
+      DO $$ BEGIN
+        IF to_regclass('public.career_applications') IS NOT NULL THEN
+          DELETE FROM career_applications
+          WHERE form_id IS NULL AND created_at < '2026-03-01T00:00:00Z';
+        END IF;
+        IF to_regclass('public.submissions') IS NOT NULL THEN
+          DELETE FROM submissions
+          WHERE type = 'career' AND (data->>'formId') IS NULL AND created_at < '2026-03-01T00:00:00Z';
+        END IF;
+        IF to_regclass('public.careers') IS NOT NULL THEN
+          DELETE FROM careers WHERE created_at < '2026-03-01T00:00:00Z';
         END IF;
       END $$;
     `

@@ -11,6 +11,9 @@ import {
   CheckCircle2,
   AlertCircle,
   ShieldCheck,
+  Copy,
+  Check,
+  Share2,
 } from "lucide-react";
 
 import { Seo } from "../components/Seo";
@@ -25,6 +28,7 @@ import {
 import type { CareerForm, CareerFormField, CareerFormRole } from "../services/platformService";
 
 const ALLOWED_EXT_REGEX = /\.(pdf|doc|docx)$/i;
+const ALLOWED_ATTACHMENT_EXT_REGEX = /\.(pdf|doc|docx|png|jpg|jpeg|webp)$/i;
 const MAX_MB = 10;
 
 export function CareerApply() {
@@ -59,6 +63,8 @@ export function CareerApply() {
 
   // Dynamic custom answers (supports string, boolean, and string[] for multi-select checkboxes)
   const [answers, setAnswers] = useState<Record<string, string | boolean | string[]>>({});
+  const [attachmentFiles, setAttachmentFiles] = useState<Record<string, File | null>>({});
+  const [copiedLink, setCopiedLink] = useState(false);
 
   // Submission state
   const [submitting, setSubmitting] = useState(false);
@@ -124,10 +130,36 @@ export function CareerApply() {
     return groups;
   }, [activeRoles]);
 
-  function validateFile(file: File | null, label: string): string | null {
+  const selectedDeptAnswer =
+    typeof answers["s2_department"] === "string" ? answers["s2_department"].trim() : "";
+
+  const displayedGroupedRoles = useMemo(() => {
+    if (selectedDeptAnswer && groupedRoles[selectedDeptAnswer]) {
+      return { [selectedDeptAnswer]: groupedRoles[selectedDeptAnswer] };
+    }
+    return groupedRoles;
+  }, [groupedRoles, selectedDeptAnswer]);
+
+  const shareableFormUrl = useMemo(() => {
+    if (typeof window === "undefined") return "";
+    const slugOrId = form?.slug || form?.id || formId || "";
+    return `${window.location.origin}/careers/apply/${slugOrId}`;
+  }, [form?.slug, form?.id, formId]);
+
+  function copyShareLink() {
+    if (!shareableFormUrl) return;
+    navigator.clipboard?.writeText(shareableFormUrl).catch(() => undefined);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2000);
+  }
+
+  function validateFile(file: File | null, label: string, isAttachment = false): string | null {
     if (!file) return `${label} file is required.`;
-    if (!ALLOWED_EXT_REGEX.test(file.name)) {
-      return `${label} must be a PDF, DOC, or DOCX file.`;
+    const regex = isAttachment ? ALLOWED_ATTACHMENT_EXT_REGEX : ALLOWED_EXT_REGEX;
+    if (!regex.test(file.name)) {
+      return isAttachment
+        ? `${label} must be a PDF, DOC, DOCX, PNG, JPG, or WEBP file.`
+        : `${label} must be a PDF, DOC, or DOCX file.`;
     }
     if (file.size > MAX_MB * 1024 * 1024) {
       return `${label} file must be under ${MAX_MB}MB.`;
@@ -135,14 +167,24 @@ export function CareerApply() {
     return null;
   }
 
-  async function uploadRequiredFile(kind: "resume" | "cv", file: File): Promise<string> {
-    const contentType =
-      file.type ||
-      (file.name.toLowerCase().endsWith(".pdf")
-        ? "application/pdf"
-        : file.name.toLowerCase().endsWith(".doc")
-          ? "application/msword"
-          : "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  function resolveUploadContentType(file: File): string {
+    if (file.type) return file.type;
+    const lower = file.name.toLowerCase();
+    if (lower.endsWith(".pdf")) return "application/pdf";
+    if (lower.endsWith(".doc")) return "application/msword";
+    if (lower.endsWith(".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    if (lower.endsWith(".png")) return "image/png";
+    if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")) return "image/jpeg";
+    if (lower.endsWith(".webp")) return "image/webp";
+    return "application/octet-stream";
+  }
+
+  async function uploadRequiredFile(
+    kind: "resume" | "cv" | "attachment",
+    file: File,
+    label?: string
+  ): Promise<string> {
+    const contentType = resolveUploadContentType(file);
 
     const signed = await createCareerUploadUrlAuthed({
       kind,
@@ -152,7 +194,7 @@ export function CareerApply() {
     });
 
     await uploadFileToSignedUrlWithProgress(signed.signedUrl, file, {
-      onProgress: (pct) => setUploadProgress(`Uploading ${kind.toUpperCase()}… ${pct}%`),
+      onProgress: (pct) => setUploadProgress(`Uploading ${label || kind.toUpperCase()}… ${pct}%`),
     });
 
     return signed.path;
@@ -216,6 +258,16 @@ export function CareerApply() {
         }
         continue;
       }
+      if (f.type === "file") {
+        const picked = attachmentFiles[f.id] ?? null;
+        if (picked) {
+          const err = validateFile(picked, f.label, true);
+          if (err) return setSubmitError(err);
+        } else if (f.required && !(typeof val === "string" && val.trim())) {
+          return setSubmitError(`Please upload a file for "${f.label}".`);
+        }
+        continue;
+      }
       const str = typeof val === "string" ? val.trim() : "";
       if (f.required && !str) {
         return setSubmitError(`"${f.label}" is required.`);
@@ -242,6 +294,16 @@ export function CareerApply() {
         cvPath = await uploadRequiredFile("cv", cvFile);
       }
 
+      const finalAnswers: Record<string, string | boolean | string[]> = { ...answers };
+      for (const f of fields) {
+        if (f.type !== "file") continue;
+        const picked = attachmentFiles[f.id];
+        if (picked) {
+          setUploadProgress(`Preparing "${f.label}" upload…`);
+          finalAnswers[f.id] = await uploadRequiredFile("attachment", picked, f.label);
+        }
+      }
+
       setUploadProgress("Submitting application…");
 
       await submitCareerApplyAuthed({
@@ -257,7 +319,7 @@ export function CareerApply() {
         cvMode,
         cvPath,
         cvText: cvMode === "text" ? cvText.trim() : undefined,
-        answers,
+        answers: finalAnswers,
         message: message.trim() || undefined,
         honeypot: honeypot || undefined,
       });
@@ -324,10 +386,28 @@ export function CareerApply() {
               <div className="w-20 h-20 rounded-full bg-emerald-100 flex items-center justify-center mx-auto mb-5 ring-4 ring-emerald-400/25">
                 <CheckCircle2 size={40} className="text-emerald-600" />
               </div>
-              <h2 className="text-2xl font-bold text-slate-900 font-poppins">Application Submitted!</h2>
-              <p className="mt-2 text-sm text-slate-600 max-w-md mx-auto">
-                Your application for <strong>{selectedRole || form.title}</strong> ({form.title}) has been securely received. Your Resume and CV are private and visible only to our hiring team.
+              <h2 className="text-2xl font-bold text-slate-900 font-poppins">
+                Thank You for Applying to HZ IT Company!
+              </h2>
+              <p className="mt-3 text-sm text-slate-700 max-w-lg mx-auto leading-relaxed">
+                Your job application for <strong>{selectedRole || form.title}</strong> has been successfully submitted.
               </p>
+              <p className="mt-2 text-sm text-slate-600 max-w-lg mx-auto leading-relaxed">
+                Our recruitment team will review your application and contact you if you are shortlisted for the next stage of the selection process. We appreciate your interest in becoming a part of HZ IT Company.
+              </p>
+              <div className="mt-4 rounded-2xl bg-slate-50 border border-slate-200 px-5 py-3 text-xs text-slate-600 max-w-md mx-auto space-y-1">
+                <div className="font-semibold text-slate-800">Best Wishes! Team HZ IT Company</div>
+                <div>
+                  Website:{" "}
+                  <a href="https://hzitcompany.com/" target="_blank" rel="noreferrer" className="text-blue-600 hover:underline">
+                    https://hzitcompany.com/
+                  </a>{" "}
+                  • Email:{" "}
+                  <a href="mailto:hzitcompany@gmail.com" className="text-blue-600 hover:underline">
+                    hzitcompany@gmail.com
+                  </a>
+                </div>
+              </div>
               <div className="mt-7 flex flex-col sm:flex-row gap-3 justify-center">
                 <Link
                   to="/submissions"
@@ -349,11 +429,34 @@ export function CareerApply() {
               <div className="rounded-2xl bg-white border border-slate-200 shadow-sm overflow-hidden">
                 <div className="h-2.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600" />
                 <div className="p-6 sm:p-8">
-                  <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 font-poppins tracking-tight">
-                    {form.title}
-                  </h1>
+                  <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                    <h1 className="text-2xl sm:text-3xl font-bold text-slate-900 font-poppins tracking-tight">
+                      {form.title}
+                    </h1>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <button
+                        type="button"
+                        onClick={copyShareLink}
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                      >
+                        {copiedLink ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}
+                        {copiedLink ? "Link Copied!" : "Share Form Link"}
+                      </button>
+                      <a
+                        href={`https://wa.me/?text=${encodeURIComponent(
+                          `Apply at HZ IT Company — ${form.title}: ${shareableFormUrl}`
+                        )}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700 hover:bg-emerald-100"
+                        title="Share on WhatsApp"
+                      >
+                        <Share2 size={13} /> WhatsApp
+                      </a>
+                    </div>
+                  </div>
                   {form.description ? (
-                    <p className="mt-2.5 text-sm text-slate-600 leading-relaxed">{form.description}</p>
+                    <p className="mt-3 text-sm text-slate-600 leading-relaxed whitespace-pre-line">{form.description}</p>
                   ) : null}
 
                   <div className="mt-4 flex flex-wrap gap-2 text-xs text-slate-600">
@@ -417,11 +520,19 @@ export function CareerApply() {
                     id="roleSelect"
                     required
                     value={selectedRole}
-                    onChange={(e) => setSelectedRole(e.target.value)}
+                    onChange={(e) => {
+                      const chosen = e.target.value;
+                      setSelectedRole(chosen);
+                      const matched = activeRoles.find((r) => r.title === chosen);
+                      const matchedDept = matched?.department?.trim();
+                      if (matchedDept) {
+                        setAnswers((a) => ({ ...a, s2_department: matchedDept }));
+                      }
+                    }}
                     className="w-full rounded-xl border border-slate-300 bg-white px-4 py-3 text-sm font-medium text-slate-900 focus:border-blue-600 focus:ring-2 focus:ring-blue-600/15 outline-none"
                   >
                     <option value="">— Select a job role from dropdown —</option>
-                    {Object.entries(groupedRoles).map(([dept, roles]) => (
+                    {Object.entries(displayedGroupedRoles).map(([dept, roles]) => (
                       <optgroup key={dept} label={dept}>
                         {roles.map((r) => (
                           <option key={r.id} value={r.title}>
@@ -432,6 +543,22 @@ export function CareerApply() {
                       </optgroup>
                     ))}
                   </select>
+                  {selectedDeptAnswer && groupedRoles[selectedDeptAnswer] && Object.keys(groupedRoles).length > 1 ? (
+                    <div className="mt-2 flex items-center justify-between text-xs text-blue-700">
+                      <span>Showing roles in: <strong>{selectedDeptAnswer}</strong></span>
+                      <button
+                        type="button"
+                        onClick={() => setAnswers((a) => {
+                          const next = { ...a };
+                          delete next["s2_department"];
+                          return next;
+                        })}
+                        className="font-semibold underline hover:text-blue-900"
+                      >
+                        Show all {Object.keys(groupedRoles).length} departments
+                      </button>
+                    </div>
+                  ) : null}
                 </div>
               ) : null}
 
@@ -745,6 +872,50 @@ export function CareerApply() {
                             {field.label} {field.required ? <span className="text-rose-500">*</span> : null}
                           </span>
                         </label>
+                      ) : field.type === "file" ? (
+                        <div className="space-y-2">
+                          <label className="flex flex-col items-center justify-center min-h-[120px] rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 hover:border-blue-400 cursor-pointer p-4 text-center transition-colors">
+                            <input
+                              type="file"
+                              accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp"
+                              className="sr-only"
+                              onChange={(e) => {
+                                const f = e.target.files?.[0] ?? null;
+                                setAttachmentFiles((prev) => ({ ...prev, [field.id]: f }));
+                              }}
+                            />
+                            {attachmentFiles[field.id] ? (
+                              <>
+                                <CheckCircle2 size={22} className="text-emerald-600 mb-1" />
+                                <div className="text-xs font-semibold text-emerald-700 break-all">
+                                  {attachmentFiles[field.id]!.name}
+                                </div>
+                                <div className="text-[11px] text-slate-500 mt-0.5">
+                                  {(attachmentFiles[field.id]!.size / 1024).toFixed(0)} KB • Click to replace
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <Upload size={20} className="text-blue-600 mb-1" />
+                                <div className="text-xs font-semibold text-slate-800">
+                                  Upload File for {field.label}
+                                </div>
+                                <div className="text-[11px] text-slate-400 mt-0.5">
+                                  PDF, DOC, DOCX, PNG, JPG or WEBP (max {MAX_MB}MB)
+                                </div>
+                              </>
+                            )}
+                          </label>
+                          {attachmentFiles[field.id] ? (
+                            <button
+                              type="button"
+                              onClick={() => setAttachmentFiles((prev) => ({ ...prev, [field.id]: null }))}
+                              className="text-xs font-semibold text-rose-600 hover:underline"
+                            >
+                              Remove selected file
+                            </button>
+                          ) : null}
+                        </div>
                       ) : (
                         <input
                           type={
