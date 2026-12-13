@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -67,7 +67,7 @@ function EyeToggle({ show, onClick }: { show: boolean; onClick: () => void }) {
 export function Auth() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const nextUrl = sanitizeNextPath(searchParams.get("next"), "/portal/dashboard");
+  const nextUrl = sanitizeNextPath(searchParams.get("next"), "/portal");
   const { isAuthed, isLoading } = useAuth();
 
   useEffect(() => {
@@ -123,20 +123,41 @@ export function Auth() {
     setPageLoading(true);
     setMessage(null);
     try {
-      // Route through our backend so the browser never calls Supabase directly.
-      // This fixes ERR_CONNECTION_TIMED_OUT when Supabase is temporarily unreachable.
       let result: any;
       try {
         result = await withTimeout(postJson("/api/auth/login", { email: data.email, password: data.password }));
       } catch (e: any) {
+        const msg: string = (e?.message ?? "").toLowerCase();
+        const status = e?.status;
+
+        if (
+          msg.includes("invalid") ||
+          msg.includes("credentials") ||
+          msg.includes("password") ||
+          status === 400 ||
+          status === 401
+        ) {
+          // Use the dedicated check-email endpoint — pure read, no side effects.
+          let emailExists: boolean | null = true;
+          try {
+            const check: any = await withTimeout(
+              postJson("/api/auth/check-email", { email: data.email }),
+              6000
+            );
+            if (check?.ok && check.exists !== null) emailExists = check.exists;
+          } catch {
+            // If check-email fails, fall back to generic wrong-password message
+          }
+
+          if (emailExists === false) {
+            throw new Error("You are not signed up yet. Please create an account first.");
+          }
+          throw new Error("Incorrect email or password. Please check and try again.");
+        }
         throw normaliseError(e);
       }
 
       if (!result?.ok) {
-        const msg = (result?.error ?? "").toLowerCase();
-        if (msg.includes("invalid") || msg.includes("credentials") || msg.includes("not found")) {
-          throw new Error("No account found with these credentials. Please check your email and password, or sign up.");
-        }
         throw new Error(result?.error || "Login failed. Please try again.");
       }
 
