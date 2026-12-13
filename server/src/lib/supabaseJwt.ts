@@ -1,4 +1,5 @@
 import jwt, { type Algorithm } from "jsonwebtoken";
+import { env } from "./env.js";
 
 type JwksKey = {
   kid: string;
@@ -28,20 +29,18 @@ type VerifiedSupabaseToken = {
 const jwksCache = new Map<string, { fetchedAt: number; keys: JwksKey[] }>();
 const JWKS_TTL_MS = 60 * 60 * 1000; // 1 hour
 
+// Match the configured Supabase project origin; never trust an unverified token's `iss` claim.
+const FALLBACK_SUPABASE_URL = "https://tuykkeymrfzdgxwkdwph.supabase.co";
+
+function getTrustedProjectBase(): string {
+  const raw = env.SUPABASE_URL || FALLBACK_SUPABASE_URL;
+  const url = new URL(raw);
+  return `${url.protocol}//${url.host}`;
+}
+
 function toPemFromX5c(cert: string) {
   const wrapped = cert.match(/.{1,64}/g)?.join("\n") ?? cert;
   return `-----BEGIN CERTIFICATE-----\n${wrapped}\n-----END CERTIFICATE-----\n`;
-}
-
-function getProjectBaseFromIss(iss?: string): string | null {
-  if (!iss) return null;
-  try {
-    const url = new URL(iss);
-    // Supabase issuer is usually: https://<ref>.supabase.co/auth/v1
-    return `${url.protocol}//${url.host}`;
-  } catch {
-    return null;
-  }
 }
 
 async function fetchJwks(projectBase: string): Promise<JwksKey[]> {
@@ -68,39 +67,49 @@ export async function verifySupabaseJwtViaJwks(token: string): Promise<VerifiedS
   if (!decoded?.payload) throw new Error("Invalid token");
 
   const algRaw = String(decoded.header?.alg ?? "");
-  const alg = (algRaw || undefined) as Algorithm | undefined;
+  if (!algRaw || algRaw.toLowerCase() === "none") {
+    throw new Error("Invalid JWT algorithm");
+  }
+  const alg = algRaw as Algorithm;
   const kid = decoded.header?.kid;
   const iss = decoded.payload?.iss as string | undefined;
-  const projectBase = getProjectBaseFromIss(iss);
 
-  if (!projectBase) throw new Error("Missing iss");
+  const trustedBase = getTrustedProjectBase();
+  const expectedIss = `${trustedBase}/auth/v1`;
+  if (!iss || iss.replace(/\/$/, "") !== expectedIss) {
+    throw new Error("Untrusted token issuer");
+  }
+
   if (!kid) {
     // HS256 tokens often don't carry kid, so JWKS can't be used.
-    throw new Error(`Missing kid (alg=${algRaw || "unknown"})`);
+    throw new Error(`Missing kid (alg=${algRaw})`);
   }
 
   // JWKS validation only makes sense for asymmetric algorithms.
-  // If we see HS256, the backend must validate via Supabase Auth (auth.getUser) using the correct project keys.
-  if (algRaw && !algRaw.startsWith("RS") && !algRaw.startsWith("ES")) {
+  if (!algRaw.startsWith("RS") && !algRaw.startsWith("ES")) {
     throw new Error(`Unsupported alg for JWKS (${algRaw})`);
   }
 
-  const keys = await fetchJwks(projectBase);
+  const keys = await fetchJwks(trustedBase);
   const key = keys.find((k) => k.kid === kid);
   const cert = key?.x5c?.[0];
   if (!cert) throw new Error("No matching JWKS cert");
 
   const pem = toPemFromX5c(cert);
   const verified = jwt.verify(token, pem, {
-    algorithms: alg ? [alg] : (["RS256"] as Algorithm[]),
-    issuer: iss,
+    algorithms: [alg],
+    issuer: expectedIss,
   }) as any;
+
+  if (!verified?.sub) {
+    throw new Error("Token missing subject");
+  }
 
   return {
     sub: String(verified.sub),
     email: typeof verified.email === "string" ? verified.email : undefined,
     phone: typeof verified.phone === "string" ? verified.phone : undefined,
     provider: typeof verified?.app_metadata?.provider === "string" ? verified.app_metadata.provider : undefined,
-    iss,
+    iss: expectedIss,
   };
 }

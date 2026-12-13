@@ -16,6 +16,7 @@ import { CTAButton } from "../components/CTAButton";
 import { Seo } from "../components/Seo";
 import { siteConfig } from "../config/site";
 import { CmsSlot } from "../components/cms/CmsBlocks";
+import { HomeNotificationBox } from "../components/HomeNotificationBox";
 
 export function Home() {
   const [feedbackRating, setFeedbackRating] = useState(0);
@@ -184,6 +185,9 @@ export function Home() {
           </div>
         </motion.div>
       </section>
+
+      {/* Live Notifications & Career Openings Box */}
+      <HomeNotificationBox />
 
       {/* Client Logos */}
       <section className="py-10 bg-white border-b">

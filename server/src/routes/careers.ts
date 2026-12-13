@@ -8,6 +8,8 @@ import { requireAuth, type AuthedRequest } from "../middleware/auth.js";
 import { HttpError } from "../middleware/errorHandler.js";
 import { getResumesBucketId, getSupabaseAdmin } from "../lib/supabase.js";
 import { getSchemaStatus } from "../lib/schema.js";
+import { sanitizePlainText } from "../lib/sanitize.js";
+import { type CareerFormField, validateAndSanitizeCustomAnswers } from "../lib/careerForms.js";
 
 export const careersRouter = Router();
 
@@ -41,6 +43,92 @@ function safeBaseName(input: string) {
   return cleaned || "file";
 }
 
+// Public: List all live career forms
+careersRouter.get("/forms", async (_req, res, next) => {
+  try {
+    const rows = await query<{
+      id: number;
+      created_at: string;
+      updated_at: string;
+      title: string;
+      slug: string;
+      department: string | null;
+      employment_type: string | null;
+      location: string | null;
+      description: string | null;
+      is_live: boolean;
+      deadline: string | null;
+      fields: CareerFormField[];
+    }>(
+      [
+        "select id, created_at, updated_at, title, slug, department, employment_type, location, description, is_live, deadline, fields",
+        "from career_forms",
+        "where is_live = true",
+        "order by created_at desc"
+      ].join("\n")
+    );
+
+    return res.json({ ok: true, items: rows });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Public: Get a single live career form by id or slug
+careersRouter.get("/forms/:idOrSlug", async (req, res, next) => {
+  try {
+    const param = String(req.params.idOrSlug ?? "").trim();
+    if (!param) return res.status(400).json({ ok: false, error: "Invalid form identifier" });
+
+    const isNumeric = /^\d+$/.test(param);
+    const rows = await query(
+      [
+        "select id, created_at, updated_at, title, slug, department, employment_type, location, description, is_live, deadline, fields",
+        "from career_forms",
+        isNumeric ? "where id = $1 and is_live = true" : "where slug = $1 and is_live = true",
+        "limit 1"
+      ].join("\n"),
+      [isNumeric ? Number(param) : param]
+    );
+
+    const form = rows[0];
+    if (!form) return res.status(404).json({ ok: false, error: "Career form not found or no longer active" });
+
+    return res.json({ ok: true, form });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Authenticated user's own career applications only (strictly scoped by supabase_uid)
+careersRouter.get("/my-applications", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!req.user?.id) throw new HttpError(401, "Unauthorized", true);
+
+    const rows = await query<{
+      id: number;
+      created_at: string;
+      form_id: number | null;
+      form_title: string | null;
+      position: string;
+      status: string;
+    }>(
+      [
+        "select id, created_at, form_id, form_title, position, status",
+        "from career_applications",
+        "where supabase_uid = $1",
+        "order by created_at desc",
+        "limit 100"
+      ].join("\n"),
+      [req.user.id]
+    );
+
+    return res.json({ ok: true, items: rows });
+  } catch (err) {
+    return next(err);
+  }
+});
+
 const createUploadUrlSchema = z
   .object({
     kind: z.enum(["resume", "cv"]),
@@ -52,12 +140,6 @@ const createUploadUrlSchema = z
 
 careersRouter.post("/upload-url", requireAuth, async (req: AuthedRequest, res, next) => {
   try {
-    if (env.NODE_ENV !== "production") {
-      // Temporary debug for auth propagation checks.
-      // eslint-disable-next-line no-console
-      console.log("[careers/upload-url] auth header present:", Boolean(req.headers.authorization));
-    }
-
     const parsed = createUploadUrlSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({ ok: false, error: "Invalid request", details: parsed.error.flatten() });
@@ -105,20 +187,29 @@ careersRouter.post("/upload-url", requireAuth, async (req: AuthedRequest, res, n
 
 const applySchema = z
   .object({
+    formId: z.number().int().positive().optional(),
     fullName: z.string().min(2).max(120),
     email: z.string().email().max(254),
     phone: z.string().min(8).max(20),
-    position: z.string().min(2).max(120),
-    linkedinUrl: z.string().url().max(500),
-    whyHireYou: z.string().min(10).max(5000),
-    message: z.string().max(5000).optional(),
+    position: z.string().min(2).max(140).optional(),
 
+    // Optional legacy fields
+    linkedinUrl: z.string().url().max(500).optional(),
+    whyHireYou: z.string().max(5000).optional(),
+    message: z.string().max(5000).optional(),
     experience: z.string().max(120).optional(),
     portfolioUrl: z.string().url().max(500).optional(),
 
-    resumePath: z.string().min(1).max(800),
-    cvPath: z.string().max(800).optional(),
+    // Mandatory Resume (file or written) & CV (file or written)
+    resumeMode: z.enum(["file", "text"]).default("file"),
+    resumePath: z.string().max(800).optional(),
+    resumeText: z.string().max(20000).optional(),
 
+    cvMode: z.enum(["file", "text"]).default("file"),
+    cvPath: z.string().max(800).optional(),
+    cvText: z.string().max(20000).optional(),
+
+    answers: z.record(z.string(), z.unknown()).optional(),
     honeypot: z.string().max(200).optional()
   })
   .strict();
@@ -131,7 +222,7 @@ careersRouter.post("/apply", requireAuth, async (req: AuthedRequest, res, next) 
       if (!rows[0]?.careers) {
         throw new HttpError(
           503,
-          "Database schema is missing careers tables. Apply server/db/schema.sql (or create `careers`) and redeploy.",
+          "Database schema is missing careers tables. Apply server/db/schema.sql and redeploy.",
           true
         );
       }
@@ -143,43 +234,127 @@ careersRouter.post("/apply", requireAuth, async (req: AuthedRequest, res, next) 
     }
 
     const userId = req.user?.sub;
-    if (!Number.isFinite(userId)) throw new HttpError(401, "Unauthorized", true);
-
-    const supabaseUid = req.user?.id ?? null; // Supabase auth UUID for reliable user isolation
+    const supabaseUid = req.user?.id ?? null;
+    if (!Number.isFinite(userId) || !supabaseUid) throw new HttpError(401, "Unauthorized", true);
 
     // Quietly accept honeypot submissions.
     if (parsed.data.honeypot && parsed.data.honeypot.trim().length > 0) {
       return res.json({ ok: true });
     }
 
-    const email = parsed.data.email.toLowerCase();
-
-    // Ensure uploaded paths (if present) are scoped to this user.
-    const allowedPrefix = `career/${userId}/`;
-    if (parsed.data.resumePath && !parsed.data.resumePath.startsWith(allowedPrefix)) {
-      throw new HttpError(400, "Invalid resume upload path", true);
+    // Rate limit per authenticated user: max 10 applications per hour
+    const recent = await query<{ count: string }>(
+      "select count(*)::text as count from career_applications where supabase_uid = $1 and created_at > now() - interval '1 hour'",
+      [supabaseUid]
+    );
+    if (Number(recent[0]?.count ?? 0) >= 10) {
+      throw new HttpError(429, "Too many applications submitted recently. Please try again later.", true);
     }
-    if (parsed.data.cvPath && !parsed.data.cvPath.startsWith(allowedPrefix)) {
-      throw new HttpError(400, "Invalid CV upload path", true);
+
+    const cleanFullName = sanitizePlainText(parsed.data.fullName);
+    const cleanPhone = sanitizePlainText(parsed.data.phone);
+    const email = parsed.data.email.trim().toLowerCase();
+
+    if (cleanFullName.length < 2) throw new HttpError(400, "Full name is required", true);
+    if (cleanPhone.length < 8) throw new HttpError(400, "Valid phone number is required", true);
+
+    // Resolve custom form if formId is supplied (authoritative server-side lookup)
+    let formId: number | null = null;
+    let formTitle: string | null = null;
+    let resolvedPosition = parsed.data.position ? sanitizePlainText(parsed.data.position) : "";
+    let customAnswers: Record<string, { label: string; value: string | boolean }> = {};
+
+    if (parsed.data.formId) {
+      const formRows = await query<{
+        id: number;
+        title: string;
+        is_live: boolean;
+        deadline: string | null;
+        fields: CareerFormField[];
+      }>(
+        "select id, title, is_live, deadline, fields from career_forms where id = $1 limit 1",
+        [parsed.data.formId]
+      );
+      const form = formRows[0];
+      if (!form || !form.is_live) {
+        throw new HttpError(404, "This career form is not live or no longer accepting applications.", true);
+      }
+      if (form.deadline && new Date(form.deadline).getTime() < Date.now()) {
+        throw new HttpError(400, "The application deadline for this form has passed.", true);
+      }
+
+      formId = form.id;
+      formTitle = form.title;
+      resolvedPosition = form.title;
+
+      const fields = Array.isArray(form.fields) ? form.fields : [];
+      const validatedAnswers = validateAndSanitizeCustomAnswers(fields, parsed.data.answers);
+      if (!validatedAnswers.ok) {
+        throw new HttpError(400, validatedAnswers.error, true);
+      }
+      customAnswers = validatedAnswers.answers;
+    } else if (!resolvedPosition) {
+      throw new HttpError(400, "Please select a career form or position.", true);
+    }
+
+    // Validate mandatory Resume (file OR written text) and CV (file OR written text)
+    const allowedPrefix = `career/${userId}/`;
+
+    let finalResumePath: string | null = null;
+    let finalResumeText: string | null = null;
+    if (parsed.data.resumeMode === "text") {
+      const text = sanitizePlainText(parsed.data.resumeText ?? "");
+      if (text.length < 20) {
+        throw new HttpError(400, "Resume text is required (minimum 20 characters) or upload a Resume file.", true);
+      }
+      finalResumeText = text;
+    } else {
+      const path = parsed.data.resumePath?.trim();
+      if (!path) throw new HttpError(400, "Resume file is required (or switch to written resume).", true);
+      if (!path.startsWith(allowedPrefix) || path.includes("..")) {
+        throw new HttpError(400, "Invalid resume upload path", true);
+      }
+      finalResumePath = path;
+    }
+
+    let finalCvPath: string | null = null;
+    let finalCvText: string | null = null;
+    if (parsed.data.cvMode === "text") {
+      const text = sanitizePlainText(parsed.data.cvText ?? "");
+      if (text.length < 20) {
+        throw new HttpError(400, "Written CV is required (minimum 20 characters) or upload a CV PDF/DOCX file.", true);
+      }
+      finalCvText = text;
+    } else {
+      const path = parsed.data.cvPath?.trim();
+      if (!path) throw new HttpError(400, "CV file is required (or switch to written CV).", true);
+      if (!path.startsWith(allowedPrefix) || path.includes("..")) {
+        throw new HttpError(400, "Invalid CV upload path", true);
+      }
+      finalCvPath = path;
     }
 
     await query(
       "update users set email = coalesce(email, $1), name = coalesce(name, $2) where id = $3",
-      [email, parsed.data.fullName, userId]
+      [email, cleanFullName, userId]
     );
 
     const submissionData = {
-      fullName: parsed.data.fullName,
+      formId,
+      formTitle: formTitle ?? resolvedPosition,
+      role: formTitle ?? resolvedPosition,
+      fullName: cleanFullName,
       email,
-      phone: parsed.data.phone,
-      position: parsed.data.position,
-      linkedinUrl: parsed.data.linkedinUrl,
-      whyHireYou: parsed.data.whyHireYou,
-      message: parsed.data.message ?? null,
-      experience: parsed.data.experience ?? null,
-      portfolioUrl: parsed.data.portfolioUrl ?? null,
-      resumePath: parsed.data.resumePath ?? null,
-      cvPath: parsed.data.cvPath ?? null
+      phone: cleanPhone,
+      position: resolvedPosition,
+      resumeMode: parsed.data.resumeMode,
+      resumePath: finalResumePath,
+      hasWrittenResume: Boolean(finalResumeText),
+      cvMode: parsed.data.cvMode,
+      cvPath: finalCvPath,
+      hasWrittenCv: Boolean(finalCvText),
+      answers: customAnswers,
+      message: parsed.data.message ? sanitizePlainText(parsed.data.message) : null
     };
 
     const submissionRows = await query<{ id: number }>(
@@ -189,55 +364,41 @@ careersRouter.post("/apply", requireAuth, async (req: AuthedRequest, res, next) 
 
     const submissionId = submissionRows[0]?.id;
 
-    let applicationId: number | undefined;
-    try {
-      const appRows = await query<{ id: number }>(
-        [
-          "insert into career_applications (user_id, submission_id, full_name, email, phone, position, message, resume_path, cv_path, status, metadata)",
-          "values ($1,$2,$3,$4,$5,$6,$7,$8,$9,'new',$10)",
-          "returning id"
-        ].join("\n"),
-        [
-          userId,
-          submissionId ?? null,
-          parsed.data.fullName,
-          email,
-          parsed.data.phone,
-          parsed.data.position,
-          parsed.data.message ?? null,
-          parsed.data.resumePath ?? null,
-          parsed.data.cvPath ?? null,
-          {
-            experience: parsed.data.experience ?? null,
-            portfolioUrl: parsed.data.portfolioUrl ?? null,
-            linkedinUrl: parsed.data.linkedinUrl,
-            whyHireYou: parsed.data.whyHireYou
-          }
-        ]
-      );
-      applicationId = appRows[0]?.id;
-    } catch (err: any) {
-      if (err?.code !== "42P01") throw err;
+    const appRows = await query<{ id: number }>(
+      [
+        "insert into career_applications (",
+        "  user_id, supabase_uid, submission_id, form_id, form_title,",
+        "  full_name, email, phone, position, message,",
+        "  resume_path, cv_path, resume_text, cv_text, status, metadata, answers",
+        ") values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'new',$15,$16)",
+        "returning id"
+      ].join("\n"),
+      [
+        userId,
+        supabaseUid,
+        submissionId ?? null,
+        formId,
+        formTitle ?? resolvedPosition,
+        cleanFullName,
+        email,
+        cleanPhone,
+        resolvedPosition,
+        parsed.data.message ? sanitizePlainText(parsed.data.message) : null,
+        finalResumePath,
+        finalCvPath,
+        finalResumeText,
+        finalCvText,
+        {
+          experience: parsed.data.experience ? sanitizePlainText(parsed.data.experience) : null,
+          portfolioUrl: parsed.data.portfolioUrl ?? null,
+          linkedinUrl: parsed.data.linkedinUrl ?? null,
+          whyHireYou: parsed.data.whyHireYou ? sanitizePlainText(parsed.data.whyHireYou) : null
+        },
+        customAnswers
+      ]
+    );
+    const applicationId = appRows[0]?.id;
 
-      const rows = await query<{ id: number }>(
-        [
-          "insert into careers (name, email, phone, qualification, position, resume_url)",
-          "values ($1,$2,$3,$4,$5,$6)",
-          "returning id"
-        ].join("\n"),
-        [
-          parsed.data.fullName,
-          email,
-          parsed.data.phone,
-          parsed.data.experience ?? null,
-          parsed.data.position,
-          parsed.data.resumePath
-        ]
-      );
-      applicationId = rows[0]?.id;
-    }
-
-    // Back-link application id into the submission for unified admin views.
     if (submissionId && applicationId) {
       await query(
         "update submissions set data = jsonb_set(data, '{applicationId}', to_jsonb($1::bigint), true) where id = $2",

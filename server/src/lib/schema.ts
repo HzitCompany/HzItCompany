@@ -73,9 +73,59 @@ export async function getSchemaStatus() {
   return isCoreSchemaPresent();
 }
 
+export async function ensureCareerFeaturesSchema() {
+  const ddl = [
+    `create table if not exists career_forms (
+      id bigserial primary key,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now(),
+      title text not null,
+      slug text not null unique,
+      department text null,
+      employment_type text null,
+      location text null,
+      description text null,
+      is_live boolean not null default true,
+      deadline timestamptz null,
+      fields jsonb not null default '[]'::jsonb
+    )`,
+    `create index if not exists idx_career_forms_live on career_forms (is_live, created_at desc)`,
+    `create table if not exists notifications (
+      id bigserial primary key,
+      created_at timestamptz not null default now(),
+      type text not null check (type in ('career_form','shortlist','announcement')),
+      title text not null,
+      message text not null,
+      form_id bigint null references career_forms(id) on delete cascade,
+      is_published boolean not null default true,
+      metadata jsonb not null default '{}'::jsonb
+    )`,
+    `create index if not exists idx_notifications_published_created on notifications (is_published, created_at desc)`,
+    `do $$ begin
+      if to_regclass('public.career_applications') is not null then
+        alter table career_applications add column if not exists form_id bigint null references career_forms(id) on delete set null;
+        alter table career_applications add column if not exists form_title text null;
+        alter table career_applications add column if not exists supabase_uid text null;
+        alter table career_applications add column if not exists resume_text text null;
+        alter table career_applications add column if not exists cv_text text null;
+        alter table career_applications add column if not exists answers jsonb not null default '{}'::jsonb;
+        create index if not exists idx_career_applications_form_status on career_applications (form_id, status, created_at desc);
+        create index if not exists idx_career_applications_supabase_uid on career_applications (supabase_uid, created_at desc);
+      end if;
+    end $$`
+  ];
+
+  for (const statement of ddl) {
+    await pool.query(statement);
+  }
+}
+
 export async function ensureSchemaOrThrow() {
   const state = await isCoreSchemaPresent();
-  if (state.ok) return;
+  if (state.ok) {
+    await ensureCareerFeaturesSchema();
+    return;
+  }
 
   if (!env.DB_AUTO_SCHEMA) {
     throw new Error(

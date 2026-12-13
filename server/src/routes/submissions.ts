@@ -135,17 +135,42 @@ submissionsRouter.patch("/submissions/:id", requireAuth, async (req: AuthedReque
       throw new HttpError(400, "Invalid data payload", true);
     }
 
+    const ALLOWED_EDIT_KEYS = new Set([
+      "name",
+      "email",
+      "phone",
+      "message",
+      "projectName",
+      "projectDescription",
+      "personalMessage",
+      "additionalNotes",
+      "referenceUrl"
+    ]);
+    const sanitizedPatch: Record<string, string> = {};
+    for (const [key, val] of Object.entries(data)) {
+      if (!ALLOWED_EDIT_KEYS.has(key)) continue;
+      if (typeof val !== "string") continue;
+      if (key === "referenceUrl" && val.trim() && !/^https?:\/\//i.test(val.trim())) {
+        throw new HttpError(400, "Reference URL must start with http:// or https://", true);
+      }
+      sanitizedPatch[key] = val.trim().slice(0, 5000);
+    }
+    if (Object.keys(sanitizedPatch).length === 0) {
+      throw new HttpError(400, "No editable fields provided", true);
+    }
+
     const supabaseUid = req.user.id;
 
-    // Only allow editing own submissions — match by supabase_uid only, no user_id fallback.
+    // Only allow editing own contact/hire submissions — match by supabase_uid only, no user_id fallback.
     const result = await query<{ id: number }>(
       `update submissions
        set data = data || $1::jsonb
        where id = $2
          and supabase_uid = $3
+         and type in ('contact', 'hire')
          and coalesce(data->>'adminStatus', 'new') = 'new'
        returning id`,
-      [JSON.stringify(data), id, supabaseUid]
+      [JSON.stringify(sanitizedPatch), id, supabaseUid]
     );
 
     if (!result[0]) {

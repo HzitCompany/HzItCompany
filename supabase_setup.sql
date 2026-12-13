@@ -146,25 +146,70 @@ CREATE POLICY "Users can update own submissions" ON public.submissions
 -- RLS for career_applications
 -- ─────────────────────────────────────────────────────────────────────────────
 
+ALTER TABLE public.career_applications ADD COLUMN IF NOT EXISTS supabase_uid TEXT NULL;
+ALTER TABLE public.career_applications ADD COLUMN IF NOT EXISTS form_id BIGINT NULL;
+ALTER TABLE public.career_applications ADD COLUMN IF NOT EXISTS form_title TEXT NULL;
+ALTER TABLE public.career_applications ADD COLUMN IF NOT EXISTS resume_text TEXT NULL;
+ALTER TABLE public.career_applications ADD COLUMN IF NOT EXISTS cv_text TEXT NULL;
+ALTER TABLE public.career_applications ADD COLUMN IF NOT EXISTS answers JSONB NOT NULL DEFAULT '{}'::jsonb;
+
 ALTER TABLE public.career_applications ENABLE ROW LEVEL SECURITY;
 
+DROP POLICY IF EXISTS "Users can read own career applications" ON public.career_applications;
 CREATE POLICY "Users can read own career applications" ON public.career_applications
   FOR SELECT
   TO authenticated
   USING (
-    user_id = public.current_local_user_id()
+    (supabase_uid = auth.uid()::text AND supabase_uid IS NOT NULL)
+    OR (supabase_uid IS NULL AND user_id = public.current_local_user_id())
     OR public.is_admin(auth.uid())
   );
 
+DROP POLICY IF EXISTS "Users can insert own career applications" ON public.career_applications;
 CREATE POLICY "Users can insert own career applications" ON public.career_applications
   FOR INSERT
   TO authenticated
-  WITH CHECK (user_id = public.current_local_user_id());
+  WITH CHECK (supabase_uid = auth.uid()::text);
 
+DROP POLICY IF EXISTS "Admins can update career applications" ON public.career_applications;
 CREATE POLICY "Admins can update career applications" ON public.career_applications
   FOR UPDATE
   TO authenticated
   USING (public.is_admin(auth.uid()));
+
+-- ─────────────────────────────────────────────────────────────────────────────
+-- RLS for career_forms and notifications
+-- ─────────────────────────────────────────────────────────────────────────────
+
+ALTER TABLE public.career_forms ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public can read live career forms" ON public.career_forms;
+CREATE POLICY "Public can read live career forms" ON public.career_forms
+  FOR SELECT
+  TO anon, authenticated
+  USING (is_live = true OR public.is_admin(auth.uid()));
+
+DROP POLICY IF EXISTS "Admins manage career forms" ON public.career_forms;
+CREATE POLICY "Admins manage career forms" ON public.career_forms
+  FOR ALL
+  TO authenticated
+  USING (public.is_admin(auth.uid()))
+  WITH CHECK (public.is_admin(auth.uid()));
+
+ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS "Public can read published notifications" ON public.notifications;
+CREATE POLICY "Public can read published notifications" ON public.notifications
+  FOR SELECT
+  TO anon, authenticated
+  USING (is_published = true OR public.is_admin(auth.uid()));
+
+DROP POLICY IF EXISTS "Admins manage notifications" ON public.notifications;
+CREATE POLICY "Admins manage notifications" ON public.notifications
+  FOR ALL
+  TO authenticated
+  USING (public.is_admin(auth.uid()))
+  WITH CHECK (public.is_admin(auth.uid()));
 
 -- ─────────────────────────────────────────────────────────────────────────────
 -- Legacy tables (no user reference) — restrict to admin only

@@ -15,6 +15,7 @@ import { adminRouter } from "./routes/admin.js";
 import { meRouter } from "./routes/me.js";
 import { submissionsRouter } from "./routes/submissions.js";
 import { careersRouter } from "./routes/careers.js";
+import { notificationsRouter } from "./routes/notifications.js";
 import { contentRouter } from "./routes/content.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
 
@@ -89,6 +90,7 @@ async function main() {
     app.use("/api", meRouter);
     app.use("/api", submissionsRouter);
     app.use("/api/careers", careersRouter);
+    app.use("/api/notifications", notificationsRouter);
     app.use("/api", ordersRouter);
     app.use("/api", invoiceRouter);
     app.use("/api", adminRouter);

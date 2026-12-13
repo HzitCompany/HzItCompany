@@ -3,6 +3,7 @@ import { useLocation, useNavigate } from "react-router";
 
 import { supabase } from "../lib/supabase";
 import { getJson, setApiAuthToken } from "../services/apiClient";
+import { sanitizeNextPath } from "./redirectSafe";
 
 export type MeUser = {
   id: string;
@@ -36,9 +37,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const consumePostAuthRedirect = useCallback(() => {
     try {
-      const next = window.localStorage.getItem(AUTH_REDIRECT_KEY);
-      if (!next) return;
+      const nextRaw = window.localStorage.getItem(AUTH_REDIRECT_KEY);
+      if (!nextRaw) return;
       window.localStorage.removeItem(AUTH_REDIRECT_KEY);
+      const next = sanitizeNextPath(nextRaw, "/");
       // Avoid no-op navigation loops.
       const current = `${location.pathname}${location.search}`;
       if (next !== current) navigate(next);
@@ -105,8 +107,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const buildUser = useCallback(async (sessionUser: any, freshFetch: boolean): Promise<MeUser> => {
     const cached = getCachedRole(sessionUser.id);
-    // Use cache immediately for instant load; fetch fresh in background only on new sign-in.
-    const role = cached && !freshFetch
+    // Never trust a cached "admin" role from localStorage without fresh server verification.
+    const role = cached && cached !== "admin" && !freshFetch
       ? cached
       : await roleFetchedForSession(sessionUser.id);
 

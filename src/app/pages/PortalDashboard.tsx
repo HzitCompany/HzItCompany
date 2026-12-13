@@ -4,6 +4,7 @@ import { Link } from "react-router";
 import { Seo } from "../components/Seo";
 import { useAuth } from "../auth/AuthProvider";
 import { fetchPortalOrders } from "../services/platformService";
+import { resolveApiAuthToken } from "../services/apiClient";
 import { CmsSlot } from "../components/cms/CmsBlocks";
 
 export function PortalDashboard() {
@@ -61,8 +62,10 @@ export function PortalDashboard() {
 
   async function downloadInvoice(orderId: number) {
     if (!isAuthed) return;
+    const token = await resolveApiAuthToken();
     const response = await fetch(`/api/invoice/${orderId}`, {
       credentials: "include",
+      headers: token ? { Authorization: `Bearer ${token}` } : undefined,
     });
 
     if (!response.ok) {

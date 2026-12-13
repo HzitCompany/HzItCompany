@@ -43,9 +43,12 @@ export function CmsBlocksRenderer({ value }: { value: unknown }) {
         }
 
         if (b.type === "image") {
+          const safeSrc = /^(https?:\/\/|\/)/i.test(b.src ?? "") ? b.src : "";
+          const safeHref = b.href && /^(https?:\/\/|\/)/i.test(b.href) ? b.href : undefined;
+          if (!safeSrc) return null;
           const img = (
             <img
-              src={b.src}
+              src={safeSrc}
               alt={b.alt ?? ""}
               className="w-full max-w-3xl rounded-2xl border border-gray-200"
               loading="lazy"
@@ -53,8 +56,8 @@ export function CmsBlocksRenderer({ value }: { value: unknown }) {
           );
           return (
             <div key={idx}>
-              {b.href ? (
-                <a href={b.href} target="_blank" rel="noreferrer" className="inline-block">
+              {safeHref ? (
+                <a href={safeHref} target="_blank" rel="noreferrer" className="inline-block">
                   {img}
                 </a>
               ) : (

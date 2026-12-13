@@ -20,9 +20,10 @@ export function Navbar() {
       { name: "About", path: "/about" },
       { name: "Services", path: "/services" },
       { name: "Portfolio", path: "/portfolio" },
+      { name: "Notifications", path: "/notifications" },
+      { name: "Careers", path: "/careers" },
       { name: "Contact", path: "/contact" },
       { name: "Sign In", path: "/auth", guestOnly: true },
-      { name: "Careers", path: "/careers", protected: true },
     ],
     []
   );

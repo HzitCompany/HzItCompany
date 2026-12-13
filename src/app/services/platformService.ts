@@ -104,15 +104,172 @@ export async function updateAdminSubmissionStatus(id: number, status: Submission
 
 export type CareerApplicationStatus = "new" | "reviewing" | "shortlisted" | "rejected" | "hired";
 
+export type CareerFieldType =
+  | "text"
+  | "textarea"
+  | "select"
+  | "radio"
+  | "checkbox"
+  | "number"
+  | "url"
+  | "date";
+
+export type CareerFormField = {
+  id: string;
+  label: string;
+  type: CareerFieldType;
+  required: boolean;
+  placeholder?: string;
+  helpText?: string;
+  options?: string[];
+};
+
+export type CareerForm = {
+  id: number;
+  created_at: string;
+  updated_at: string;
+  title: string;
+  slug: string;
+  department: string | null;
+  employment_type: string | null;
+  location: string | null;
+  description: string | null;
+  is_live: boolean;
+  deadline: string | null;
+  fields: CareerFormField[];
+  total_applications?: number;
+  shortlisted_count?: number;
+};
+
+export type UpsertCareerFormInput = {
+  title: string;
+  department?: string | null;
+  employmentType?: string | null;
+  location?: string | null;
+  description?: string | null;
+  isLive: boolean;
+  deadline?: string | null;
+  fields: CareerFormField[];
+};
+
+export type AdminCareerFormFilters = {
+  forms: Array<{
+    id: number;
+    title: string;
+    is_live: boolean;
+    total_count: number;
+    shortlisted_count: number;
+  }>;
+  legacyPositions: Array<{
+    position: string;
+    total_count: number;
+    shortlisted_count: number;
+  }>;
+};
+
+export async function fetchAdminCareerForms() {
+  return getJson<{ ok: true; items: CareerForm[] }>("/api/admin/career-forms");
+}
+
+export async function createAdminCareerForm(input: UpsertCareerFormInput) {
+  return postJson<UpsertCareerFormInput, { ok: true; id: number; form: CareerForm }>("/api/admin/career-forms", input);
+}
+
+export async function updateAdminCareerForm(id: number, input: UpsertCareerFormInput) {
+  return putJson<UpsertCareerFormInput, { ok: true; form: CareerForm }>(`/api/admin/career-forms/${id}`, input);
+}
+
+export async function deleteAdminCareerForm(id: number) {
+  return deleteJson<{ ok: true }>(`/api/admin/career-forms/${id}`);
+}
+
 export async function fetchAdminCareers(
-  opts?: { q?: string; status?: CareerApplicationStatus; limit?: number }
+  opts?: { q?: string; status?: CareerApplicationStatus; formId?: string; limit?: number }
 ) {
   const params = new URLSearchParams();
   if (opts?.q) params.set("q", opts.q);
   if (opts?.status) params.set("status", opts.status);
+  if (opts?.formId && opts.formId !== "all") params.set("formId", opts.formId);
   if (typeof opts?.limit === "number") params.set("limit", String(opts.limit));
   const q = params.toString();
-  return getJson<{ ok: true; items: any[] }>(`/api/admin/careers${q ? `?${q}` : ""}`);
+  return getJson<{ ok: true; items: any[]; formFilters?: AdminCareerFormFilters }>(
+    `/api/admin/careers${q ? `?${q}` : ""}`
+  );
+}
+
+export async function publishShortlistNotification(
+  formId: number,
+  input?: { includeNames?: boolean; customMessage?: string }
+) {
+  return postJson<
+    { includeNames?: boolean; customMessage?: string },
+    { ok: true; id: number; shortlistedCount: number }
+  >(`/api/admin/careers/forms/${formId}/publish-shortlist`, input ?? {});
+}
+
+export type AdminNotificationItem = {
+  id: number;
+  created_at: string;
+  type: "career_form" | "shortlist" | "announcement";
+  title: string;
+  message: string;
+  form_id: number | null;
+  form_title?: string | null;
+  is_published: boolean;
+  metadata?: Record<string, unknown>;
+};
+
+export async function fetchAdminNotifications() {
+  return getJson<{ ok: true; items: AdminNotificationItem[] }>("/api/admin/notifications");
+}
+
+export async function createAdminNotification(input: {
+  type?: "announcement" | "career_form" | "shortlist";
+  title: string;
+  message: string;
+  formId?: number | null;
+}) {
+  return postJson<typeof input, { ok: true; id: number }>("/api/admin/notifications", input);
+}
+
+export async function deleteAdminNotification(id: number) {
+  return deleteJson<{ ok: true }>(`/api/admin/notifications/${id}`);
+}
+
+export type PublicNotificationItem = {
+  id: number;
+  created_at: string;
+  type: "career_form" | "shortlist" | "announcement";
+  title: string;
+  message: string;
+  form_id: number | null;
+  form_title: string | null;
+  form_slug: string | null;
+  form_department: string | null;
+  form_employment_type: string | null;
+  form_location: string | null;
+  form_is_live: boolean | null;
+  form_deadline: string | null;
+  metadata: {
+    formTitle?: string | null;
+    shortlistedCount?: number;
+    shortlistedNames?: string[];
+  };
+};
+
+export type PublicNotificationsResponse = {
+  ok: true;
+  items: PublicNotificationItem[];
+  summary: {
+    liveFormsCount: number;
+    todayFormsCount: number;
+    shortlistCount: number;
+  };
+  myApplicationsByFormId: Record<number, string>;
+};
+
+export async function fetchPublicNotifications(limit = 50) {
+  return getJson<PublicNotificationsResponse>(`/api/notifications?limit=${limit}`);
 }
 
 export async function updateAdminCareerStatus(id: number, status: CareerApplicationStatus) {

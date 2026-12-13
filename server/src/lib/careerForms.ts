@@ -1,0 +1,127 @@
+import { z } from "zod";
+import { sanitizePlainText } from "./sanitize.js";
+
+export const careerFieldTypeSchema = z.enum([
+  "text",
+  "textarea",
+  "select",
+  "radio",
+  "checkbox",
+  "number",
+  "url",
+  "date",
+]);
+
+export const careerFieldSchema = z
+  .object({
+    id: z.string().min(1).max(80),
+    label: z.string().min(1).max(160),
+    type: careerFieldTypeSchema,
+    required: z.boolean().default(false),
+    placeholder: z.string().max(200).optional(),
+    helpText: z.string().max(300).optional(),
+    options: z.array(z.string().min(1).max(120)).max(50).optional(),
+  })
+  .strict();
+
+export type CareerFormField = z.infer<typeof careerFieldSchema>;
+
+export const upsertCareerFormSchema = z
+  .object({
+    title: z.string().min(2).max(140),
+    department: z.string().max(100).optional().nullable(),
+    employmentType: z.string().max(80).optional().nullable(),
+    location: z.string().max(120).optional().nullable(),
+    description: z.string().max(4000).optional().nullable(),
+    isLive: z.boolean().default(true),
+    deadline: z.string().datetime({ offset: true }).optional().nullable().or(z.literal("")),
+    fields: z.array(careerFieldSchema).max(40).default([]),
+  })
+  .strict();
+
+export function slugifyTitle(title: string): string {
+  const base = title
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/-+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 64);
+  return base || "career-role";
+}
+
+export function sanitizeFieldDefinitions(fields: CareerFormField[]): CareerFormField[] {
+  const seenIds = new Set<string>();
+  return fields.map((f, idx) => {
+    const cleanId =
+      f.id
+        .trim()
+        .replace(/[^a-zA-Z0-9_-]+/g, "_")
+        .slice(0, 60) || `field_${idx + 1}`;
+    const uniqueId = seenIds.has(cleanId) ? `${cleanId}_${idx + 1}` : cleanId;
+    seenIds.add(uniqueId);
+
+    const options =
+      f.type === "select" || f.type === "radio"
+        ? (f.options ?? []).map((o) => sanitizePlainText(o)).filter(Boolean)
+        : undefined;
+
+    return {
+      id: uniqueId,
+      label: sanitizePlainText(f.label),
+      type: f.type,
+      required: Boolean(f.required),
+      placeholder: f.placeholder ? sanitizePlainText(f.placeholder) : undefined,
+      helpText: f.helpText ? sanitizePlainText(f.helpText) : undefined,
+      options,
+    };
+  });
+}
+
+export function validateAndSanitizeCustomAnswers(
+  fields: CareerFormField[],
+  rawAnswers: Record<string, unknown> | undefined
+): { ok: true; answers: Record<string, { label: string; value: string | boolean }> } | { ok: false; error: string } {
+  const input = rawAnswers ?? {};
+  const result: Record<string, { label: string; value: string | boolean }> = {};
+
+  for (const field of fields) {
+    const raw = input[field.id];
+
+    if (field.type === "checkbox") {
+      const checked = raw === true || raw === "true" || raw === "yes" || raw === "1";
+      if (field.required && !checked) {
+        return { ok: false, error: `"${field.label}" is required.` };
+      }
+      result[field.id] = { label: field.label, value: checked };
+      continue;
+    }
+
+    const str = typeof raw === "string" ? sanitizePlainText(raw) : typeof raw === "number" ? String(raw) : "";
+    if (field.required && !str) {
+      return { ok: false, error: `"${field.label}" is required.` };
+    }
+
+    if (str) {
+      if (str.length > 5000) {
+        return { ok: false, error: `"${field.label}" is too long (max 5000 characters).` };
+      }
+      if (field.type === "url" && !/^https?:\/\//i.test(str)) {
+        return { ok: false, error: `"${field.label}" must be a valid http:// or https:// URL.` };
+      }
+      if (field.type === "number" && !Number.isFinite(Number(str))) {
+        return { ok: false, error: `"${field.label}" must be a valid number.` };
+      }
+      if ((field.type === "select" || field.type === "radio") && field.options?.length) {
+        if (!field.options.includes(str)) {
+          return { ok: false, error: `Invalid option selected for "${field.label}".` };
+        }
+      }
+    }
+
+    if (str || field.required) {
+      result[field.id] = { label: field.label, value: str };
+    }
+  }
+
+  return { ok: true, answers: result };
+}

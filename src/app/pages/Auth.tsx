@@ -6,6 +6,7 @@ import { z } from "zod";
 import { supabase } from "../lib/supabase";
 import { postJson } from "../services/apiClient";
 import { useAuth } from "../auth/AuthProvider";
+import { sanitizeNextPath } from "../auth/redirectSafe";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { GoogleLoginButton } from "../components/GoogleLoginButton";
@@ -66,7 +67,7 @@ function EyeToggle({ show, onClick }: { show: boolean; onClick: () => void }) {
 export function Auth() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const nextUrl = searchParams.get("next") || "/portal/dashboard";
+  const nextUrl = sanitizeNextPath(searchParams.get("next"), "/portal/dashboard");
   const { isAuthed, isLoading } = useAuth();
 
   useEffect(() => {

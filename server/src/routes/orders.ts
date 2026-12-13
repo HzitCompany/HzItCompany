@@ -107,13 +107,15 @@ ordersRouter.post("/payments/verify", async (req, res, next) => {
     if (!order) throw new HttpError(404, "Order not found", true);
     if (order.payment_status === "paid") return res.json({ ok: true, alreadyPaid: true });
 
-    if (order.razorpay_order_id && order.razorpay_order_id !== parsed.data.razorpayOrderId) {
+    if (!order.razorpay_order_id || order.razorpay_order_id !== parsed.data.razorpayOrderId) {
       throw new HttpError(400, "Order mismatch", true);
     }
 
     const body = `${parsed.data.razorpayOrderId}|${parsed.data.razorpayPaymentId}`;
     const expected = crypto.createHmac("sha256", env.RAZORPAY_KEY_SECRET).update(body).digest("hex");
-    if (expected !== parsed.data.razorpaySignature) {
+    const expectedBuf = Buffer.from(expected, "utf8");
+    const actualBuf = Buffer.from(parsed.data.razorpaySignature, "utf8");
+    if (expectedBuf.length !== actualBuf.length || !crypto.timingSafeEqual(expectedBuf, actualBuf)) {
       throw new HttpError(400, "Invalid payment signature", true);
     }
 

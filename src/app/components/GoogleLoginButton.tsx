@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { supabase } from "../lib/supabase";
+import { sanitizeNextPath } from "../auth/redirectSafe";
 
 export type GoogleLoginButtonProps = {
   onSuccess?: () => void;
@@ -21,9 +22,9 @@ export function GoogleLoginButton(props: GoogleLoginButtonProps) {
       const urlParams = new URLSearchParams(window.location.search);
       const nextParam = urlParams.get("next");
       const path = nextParam
-        ? nextParam // Use the explicit ?next= param if present
+        ? sanitizeNextPath(nextParam, "/") // Use the explicit ?next= param if safe
         : `${window.location.pathname}${window.location.search}`;
-      const next = path === "/admin/login" ? "/admin" : path === "/portal/login" ? "/portal" : path;
+      const next = path === "/admin/login" ? "/admin" : path === "/portal/login" ? "/portal" : sanitizeNextPath(path, "/");
       window.localStorage.setItem("hz_after_auth_navigate_to", next);
     } catch {
       // ignore

@@ -3,8 +3,32 @@ import { z } from "zod";
 import { getSupabaseAdmin, getSupabaseAuth } from "../lib/supabase.js";
 import { HttpError } from "../middleware/errorHandler.js";
 import { env } from "../lib/env.js";
+import { authRateLimit } from "../middleware/rateLimit.js";
 
 export const authRouter = Router();
+
+function isAllowedRedirectOrigin(redirectTo?: string): boolean {
+  if (!redirectTo) return true;
+  try {
+    const parsed = new URL(redirectTo);
+    const origin = parsed.origin;
+    if (env.WEB_URL) {
+      try {
+        if (new URL(env.WEB_URL).origin === origin) return true;
+      } catch {
+        // ignore
+      }
+    }
+    return env.CORS_ORIGINS.some((entry) => {
+      if (entry === "*") return false;
+      if (!entry.includes("*")) return entry === origin;
+      const [prefix, suffix] = entry.split("*");
+      return origin.startsWith(prefix) && origin.endsWith(suffix ?? "");
+    });
+  } catch {
+    return false;
+  }
+}
 
 // Schema for manual profile sync if needed
 const syncProfileSchema = z.object({
@@ -62,7 +86,7 @@ const loginSchema2 = z
   })
   .strict();
 
-authRouter.post("/auth/login", async (req, res, next) => {
+authRouter.post("/auth/login", authRateLimit, async (req, res, next) => {
   try {
     const parsed = loginSchema2.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ ok: false, error: "Invalid request" });
@@ -91,15 +115,18 @@ authRouter.post("/auth/login", async (req, res, next) => {
 // ── Server-side forgot-password proxy ─────────────────────────────────────────────
 const forgotSchema = z.object({ email: z.string().email(), redirectTo: z.string().url().optional() }).strict();
 
-authRouter.post("/auth/forgot-password", async (req, res, next) => {
+authRouter.post("/auth/forgot-password", authRateLimit, async (req, res, next) => {
   try {
     const parsed = forgotSchema.safeParse(req.body);
     if (!parsed.success) return res.status(400).json({ ok: false, error: "Invalid request" });
 
     const { email, redirectTo } = parsed.data;
+    const safeRedirect = redirectTo && isAllowedRedirectOrigin(redirectTo)
+      ? redirectTo
+      : (env.WEB_URL ? `${env.WEB_URL.replace(/\/$/, "")}/auth` : "https://www.hzitcompany.com/auth");
     const supabaseAuth = getSupabaseAuth();
     const { error } = await supabaseAuth.auth.resetPasswordForEmail(email, {
-      redirectTo: redirectTo ?? "https://www.hzitcompany.com/auth",
+      redirectTo: safeRedirect,
     });
 
     if (error) return res.status(400).json({ ok: false, error: error.message });
@@ -121,7 +148,7 @@ const registerSchema = z
   })
   .strict();
 
-authRouter.post("/auth/register", async (req, res, next) => {
+authRouter.post("/auth/register", authRateLimit, async (req, res, next) => {
   try {
     const parsed = registerSchema.safeParse(req.body);
     if (!parsed.success) {

@@ -1,5 +1,6 @@
 import { supabase } from "../lib/supabase";
-import { postJson, resolveApiAuthToken } from "./apiClient";
+import { getJson, postJson, resolveApiAuthToken } from "./apiClient";
+import type { CareerForm } from "./platformService";
 
 export type CareerUploadKind = "resume" | "cv";
 
@@ -99,19 +100,47 @@ export function uploadFileToSignedUrlWithProgress(
 }
 
 export type CareerApplyPayload = {
+  formId?: number;
   fullName: string;
   email: string;
   phone: string;
-  position: string;
-  linkedinUrl: string;
-  whyHireYou: string;
+  position?: string;
+  linkedinUrl?: string;
+  whyHireYou?: string;
   message?: string;
   experience?: string;
   portfolioUrl?: string;
+  resumeMode: "file" | "text";
   resumePath?: string;
+  resumeText?: string;
+  cvMode: "file" | "text";
   cvPath?: string;
+  cvText?: string;
+  answers?: Record<string, unknown>;
   honeypot?: string;
 };
+
+export type MyCareerApplication = {
+  id: number;
+  created_at: string;
+  form_id: number | null;
+  form_title: string | null;
+  position: string;
+  status: string;
+};
+
+export async function fetchPublicCareerForms() {
+  return getJson<{ ok: true; items: CareerForm[] }>("/api/careers/forms", { token: "" });
+}
+
+export async function fetchPublicCareerForm(idOrSlug: string) {
+  return getJson<{ ok: true; form: CareerForm }>(`/api/careers/forms/${encodeURIComponent(idOrSlug)}`, { token: "" });
+}
+
+export async function fetchMyCareerApplications() {
+  const token = await getRequiredAuthToken();
+  return getJson<{ ok: true; items: MyCareerApplication[] }>("/api/careers/my-applications", { token });
+}
 
 export async function submitCareerApplyAuthed(payload: CareerApplyPayload) {
   const token = await getRequiredAuthToken();

@@ -179,13 +179,35 @@ create index if not exists idx_submissions_user_created_at on submissions (user_
 create index if not exists idx_submissions_type_created_at on submissions (type, created_at desc);
 create index if not exists idx_submissions_supabase_uid on submissions (supabase_uid, created_at desc);
 
--- Career applications (private resume storage paths)
+-- Custom Career Forms (Admin Part 1 Form Builder)
+create table if not exists career_forms (
+  id bigserial primary key,
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now(),
+
+  title text not null,
+  slug text not null unique,
+  department text null,
+  employment_type text null,
+  location text null,
+  description text null,
+  is_live boolean not null default true,
+  deadline timestamptz null,
+  fields jsonb not null default '[]'::jsonb
+);
+
+create index if not exists idx_career_forms_live on career_forms (is_live, created_at desc);
+
+-- Career applications (private resume/cv storage paths or written text)
 create table if not exists career_applications (
   id bigserial primary key,
   created_at timestamptz not null default now(),
 
   user_id bigint not null references users(id) on delete cascade,
+  supabase_uid text null,
   submission_id bigint null references submissions(id) on delete set null,
+  form_id bigint null references career_forms(id) on delete set null,
+  form_title text null,
 
   full_name text not null,
   email text not null,
@@ -195,14 +217,41 @@ create table if not exists career_applications (
 
   resume_path text null,
   cv_path text null,
+  resume_text text null,
+  cv_text text null,
 
   status text not null default 'new' check (status in ('new','reviewing','shortlisted','rejected','hired')),
-  metadata jsonb not null default '{}'::jsonb
+  metadata jsonb not null default '{}'::jsonb,
+  answers jsonb not null default '{}'::jsonb
 );
+
+alter table career_applications add column if not exists form_id bigint null references career_forms(id) on delete set null;
+alter table career_applications add column if not exists form_title text null;
+alter table career_applications add column if not exists supabase_uid text null;
+alter table career_applications add column if not exists resume_text text null;
+alter table career_applications add column if not exists cv_text text null;
+alter table career_applications add column if not exists answers jsonb not null default '{}'::jsonb;
 
 create index if not exists idx_career_applications_created on career_applications (created_at desc);
 create index if not exists idx_career_applications_status_created on career_applications (status, created_at desc);
 create index if not exists idx_career_applications_user_created on career_applications (user_id, created_at desc);
+create index if not exists idx_career_applications_form_status on career_applications (form_id, status, created_at desc);
+create index if not exists idx_career_applications_supabase_uid on career_applications (supabase_uid, created_at desc);
+
+-- Notifications (live forms, published shortlists without PII, company announcements)
+create table if not exists notifications (
+  id bigserial primary key,
+  created_at timestamptz not null default now(),
+
+  type text not null check (type in ('career_form','shortlist','announcement')),
+  title text not null,
+  message text not null,
+  form_id bigint null references career_forms(id) on delete cascade,
+  is_published boolean not null default true,
+  metadata jsonb not null default '{}'::jsonb
+);
+
+create index if not exists idx_notifications_published_created on notifications (is_published, created_at desc);
 
 -- Legacy/simple careers table (requested by some deployments)
 create table if not exists careers (

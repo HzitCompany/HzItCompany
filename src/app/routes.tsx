@@ -39,10 +39,18 @@ export const router = createBrowserRouter([
       },
       {
         path: "careers",
+        lazy: async () => ({ Component: (await import("./pages/Careers")).Careers }),
+      },
+      {
+        path: "careers/apply/:formId",
         lazy: async () => {
-          const { Careers } = await import("./pages/Careers");
-          return { Component: () => <RequireAuth><Careers /></RequireAuth> };
+          const { CareerApply } = await import("./pages/CareerApply");
+          return { Component: () => <RequireAuth><CareerApply /></RequireAuth> };
         },
+      },
+      {
+        path: "notifications",
+        lazy: async () => ({ Component: (await import("./pages/Notifications")).Notifications }),
       },
       {
         path: "checkout",

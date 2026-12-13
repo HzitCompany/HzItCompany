@@ -33,16 +33,15 @@ async function getOrCreateLocalUserId(input: { email: string | null; phone: stri
     throw new HttpError(401, "Unauthorized: user missing email/phone", true);
   }
 
-  const existing = await query<{ id: number }>(
-    [
-      "select id",
-      "from users",
-      "where ($1::text is not null and email = $1)",
-      "   or ($2::text is not null and phone = $2)",
-      "limit 1",
-    ].join("\n"),
-    [email, phone]
-  );
+  const existing = email
+    ? await query<{ id: number }>(
+        "select id from users where lower(email) = $1 limit 1",
+        [email]
+      )
+    : await query<{ id: number }>(
+        "select id from users where phone = $1 limit 1",
+        [phone]
+      );
 
   const existingId = toFiniteUserId(existing[0]?.id);
   if (existingId) return existingId;
