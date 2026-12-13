@@ -26,9 +26,14 @@ export const GHARCARE_20_ROLES: CareerFormRole[] = [
   { id: "role_20", title: "Business Development Executive", department: "Operations & Sales", vacancies: 1, isActive: true },
 ];
 
-export const QUICK_QUESTION_PRESETS: Array<{ label: string; field: Omit<CareerFormField, "id"> }> = [
+export const QUICK_QUESTION_PRESETS: Array<{
+  key: string;
+  label: string;
+  field: Omit<CareerFormField, "id">;
+}> = [
   {
-    label: "+ Years of Experience",
+    key: "q_experience",
+    label: "Years of Experience",
     field: {
       label: "Total Relevant Experience",
       type: "select",
@@ -37,7 +42,8 @@ export const QUICK_QUESTION_PRESETS: Array<{ label: string; field: Omit<CareerFo
     },
   },
   {
-    label: "+ Current City",
+    key: "q_city",
+    label: "Current City",
     field: {
       label: "Current City & State",
       type: "text",
@@ -46,7 +52,8 @@ export const QUICK_QUESTION_PRESETS: Array<{ label: string; field: Omit<CareerFo
     },
   },
   {
-    label: "+ LinkedIn / Portfolio",
+    key: "q_linkedin",
+    label: "LinkedIn / Portfolio",
     field: {
       label: "LinkedIn / Portfolio / GitHub URL",
       type: "url",
@@ -55,7 +62,8 @@ export const QUICK_QUESTION_PRESETS: Array<{ label: string; field: Omit<CareerFo
     },
   },
   {
-    label: "+ Joining Availability",
+    key: "q_joining",
+    label: "Joining Availability",
     field: {
       label: "How soon can you join?",
       type: "radio",
@@ -64,7 +72,8 @@ export const QUICK_QUESTION_PRESETS: Array<{ label: string; field: Omit<CareerFo
     },
   },
   {
-    label: "+ Expected Salary",
+    key: "q_salary",
+    label: "Expected Salary",
     field: {
       label: "Expected Monthly Salary / CTC (INR)",
       type: "text",
@@ -73,7 +82,8 @@ export const QUICK_QUESTION_PRESETS: Array<{ label: string; field: Omit<CareerFo
     },
   },
   {
-    label: "+ Work Preference",
+    key: "q_work_mode",
+    label: "Work Preference",
     field: {
       label: "Preferred Work Mode",
       type: "checkboxes",
@@ -82,7 +92,8 @@ export const QUICK_QUESTION_PRESETS: Array<{ label: string; field: Omit<CareerFo
     },
   },
   {
-    label: "+ Why Hire You",
+    key: "q_why_hire",
+    label: "Why Hire You",
     field: {
       label: "Why should we hire you for this role?",
       type: "textarea",

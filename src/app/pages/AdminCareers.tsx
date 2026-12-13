@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Plus,
@@ -21,9 +21,9 @@ import {
   Lock,
   Radio,
   ExternalLink,
-  ListChecks,
   Heading,
   Briefcase,
+  Minus,
 } from "lucide-react";
 
 import { Seo } from "../components/Seo";
@@ -90,6 +90,72 @@ function statusBadgeClass(status: string) {
   }
 }
 
+type DeptRoleItem = {
+  id: string;
+  title: string;
+  vacancies: number;
+  isActive: boolean;
+};
+
+type DeptGroup = {
+  id: string;
+  name: string;
+  roles: DeptRoleItem[];
+};
+
+function groupRolesByDepartment(roles: CareerFormRole[]): DeptGroup[] {
+  const map = new Map<string, DeptGroup>();
+  for (const r of roles) {
+    if (!r) continue;
+    const deptName = r.department?.trim() || "General";
+    let group = map.get(deptName);
+    if (!group) {
+      group = {
+        id: `dept_${map.size + 1}_${Date.now().toString(36)}`,
+        name: deptName,
+        roles: [],
+      };
+      map.set(deptName, group);
+    }
+    group.roles.push({
+      id: r.id || `role_${Date.now().toString(36)}_${group.roles.length}`,
+      title: r.title ?? "",
+      vacancies: Number.isFinite(r.vacancies) && r.vacancies >= 1 ? r.vacancies : 1,
+      isActive: r.isActive ?? true,
+    });
+  }
+  return Array.from(map.values());
+}
+
+function flattenDeptGroups(groups: DeptGroup[]): CareerFormRole[] {
+  const out: CareerFormRole[] = [];
+  for (const g of groups) {
+    const deptName = g.name.trim() || "General";
+    for (const r of g.roles) {
+      if (!r.title.trim()) continue;
+      out.push({
+        id: r.id,
+        title: r.title.trim(),
+        department: deptName,
+        vacancies: Math.max(1, Number(r.vacancies) || 1),
+        isActive: r.isActive,
+      });
+    }
+  }
+  return out;
+}
+
+function makeStarterDeptGroups(): DeptGroup[] {
+  const ts = Date.now().toString(36);
+  return [
+    {
+      id: `dept_${ts}_1`,
+      name: "Department 1",
+      roles: [{ id: `role_${ts}_1`, title: "", vacancies: 1, isActive: true }],
+    },
+  ];
+}
+
 function makeEmptyFormDraft(): UpsertCareerFormInput {
   return {
     title: "",
@@ -124,10 +190,15 @@ export function AdminCareers() {
   const [formsLoading, setFormsLoading] = useState(false);
   const [editingFormId, setEditingFormId] = useState<number | null>(null);
   const [draft, setDraft] = useState<UpsertCareerFormInput>(makeEmptyFormDraft);
+  const [deptGroups, setDeptGroups] = useState<DeptGroup[]>(makeStarterDeptGroups);
   const [focusedFieldId, setFocusedFieldId] = useState<string | null>(null);
   const [savingForm, setSavingForm] = useState(false);
   const [showPreview, setShowPreview] = useState(false);
   const [copiedFormId, setCopiedFormId] = useState<number | null>(null);
+  const [builderHighlight, setBuilderHighlight] = useState(false);
+
+  const builderFormRef = useRef<HTMLFormElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
 
   // Bulk role paste state
   const [showBulkRoleBox, setShowBulkRoleBox] = useState(false);
@@ -234,16 +305,30 @@ export function AdminCareers() {
     return formFilters.forms.find((f) => f.id === id) ?? null;
   }, [selectedFormFilter, formFilters.forms]);
 
+  function focusBuilderTop(notice?: string) {
+    setBuilderHighlight(true);
+    window.setTimeout(() => setBuilderHighlight(false), 1200);
+    window.requestAnimationFrame(() => {
+      builderFormRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      titleInputRef.current?.focus();
+    });
+    if (notice) showSuccess(notice);
+  }
+
   // Part 1 Handlers
   function startNewForm() {
     setEditingFormId(null);
     setDraft(makeEmptyFormDraft());
+    setDeptGroups(makeStarterDeptGroups());
     setFocusedFieldId(null);
+    setActiveTab("builder");
     setError(null);
+    focusBuilderTop("Blank form ready — enter Form Title, Departments & Roles below.");
   }
 
   function startGharCareTemplate() {
     setEditingFormId(null);
+    const clonedRoles = GHARCARE_20_ROLES.map((r) => ({ ...r }));
     setDraft({
       title: "GharCare Project – Recruitment Positions",
       department: "All 4 Departments (20 Openings)",
@@ -253,18 +338,21 @@ export function AdminCareers() {
         "Select your preferred role from the dropdown across Technology & Development, Customer Support, Marketing & Growth, and Operations & Sales.",
       isLive: true,
       deadline: "",
-      roles: GHARCARE_20_ROLES.map((r) => ({ ...r })),
-      fields: QUICK_QUESTION_PRESETS.slice(0, 4).map((p, idx) => ({
+      roles: clonedRoles,
+      fields: QUICK_QUESTION_PRESETS.slice(0, 4).map((p) => ({
         ...p.field,
-        id: `q_${Date.now().toString(36)}_${idx}`,
+        id: p.key,
       })),
     });
+    setDeptGroups(groupRolesByDepartment(clonedRoles));
     setActiveTab("builder");
     setError(null);
+    focusBuilderTop("Loaded GharCare 20-Role Preset across 4 departments.");
   }
 
   function startEditForm(form: CareerForm) {
     setEditingFormId(form.id);
+    const loadedRoles = Array.isArray(form.roles) ? form.roles : [];
     setDraft({
       title: form.title,
       department: form.department ?? "",
@@ -273,16 +361,19 @@ export function AdminCareers() {
       description: form.description ?? "",
       isLive: form.is_live,
       deadline: toDatetimeLocal(form.deadline),
-      roles: Array.isArray(form.roles) ? form.roles : [],
+      roles: loadedRoles,
       fields: Array.isArray(form.fields) ? form.fields : [],
     });
+    setDeptGroups(groupRolesByDepartment(loadedRoles));
     setFocusedFieldId(null);
     setActiveTab("builder");
     setError(null);
+    focusBuilderTop();
   }
 
   function duplicateForm(form: CareerForm) {
     setEditingFormId(null);
+    const clonedRoles = Array.isArray(form.roles) ? form.roles.map((r) => ({ ...r })) : [];
     setDraft({
       title: `${form.title} (Copy)`,
       department: form.department ?? "",
@@ -291,34 +382,81 @@ export function AdminCareers() {
       description: form.description ?? "",
       isLive: false,
       deadline: "",
-      roles: Array.isArray(form.roles) ? form.roles.map((r) => ({ ...r })) : [],
+      roles: clonedRoles,
       fields: Array.isArray(form.fields) ? form.fields.map((f) => ({ ...f })) : [],
     });
+    setDeptGroups(groupRolesByDepartment(clonedRoles));
     setActiveTab("builder");
+    focusBuilderTop(`Cloned "${form.title}" as a new draft.`);
   }
 
-  // Role Builders
-  function addRoleRow() {
-    const newRole: CareerFormRole = {
-      id: `role_${Date.now().toString(36)}`,
-      title: "",
-      department: draft.department || "General",
-      vacancies: 1,
-      isActive: true,
-    };
-    setDraft((prev) => ({ ...prev, roles: [...prev.roles, newRole] }));
-  }
-
-  function updateRoleRow(idx: number, patch: Partial<CareerFormRole>) {
-    setDraft((prev) => {
-      const next = [...prev.roles];
-      next[idx] = { ...next[idx], ...patch };
-      return { ...prev, roles: next };
+  // Keep draft.roles in sync whenever deptGroups changes
+  function updateDepartments(updater: (prev: DeptGroup[]) => DeptGroup[]) {
+    setDeptGroups((prev) => {
+      const next = updater(prev);
+      setDraft((d) => ({ ...d, roles: flattenDeptGroups(next) }));
+      return next;
     });
   }
 
-  function removeRoleRow(idx: number) {
-    setDraft((prev) => ({ ...prev, roles: prev.roles.filter((_, i) => i !== idx) }));
+  function addDepartmentGroup() {
+    const ts = Date.now().toString(36);
+    updateDepartments((prev) => [
+      ...prev,
+      {
+        id: `dept_${ts}_${prev.length + 1}`,
+        name: `Department ${prev.length + 1}`,
+        roles: [{ id: `role_${ts}_1`, title: "", vacancies: 1, isActive: true }],
+      },
+    ]);
+  }
+
+  function updateDepartmentName(deptIdx: number, name: string) {
+    updateDepartments((prev) => {
+      const next = [...prev];
+      next[deptIdx] = { ...next[deptIdx], name };
+      return next;
+    });
+  }
+
+  function removeDepartmentGroup(deptIdx: number) {
+    updateDepartments((prev) => prev.filter((_, i) => i !== deptIdx));
+  }
+
+  function addRoleInsideDepartment(deptIdx: number) {
+    const ts = `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+    updateDepartments((prev) => {
+      const next = [...prev];
+      const target = next[deptIdx];
+      if (!target) return prev;
+      next[deptIdx] = {
+        ...target,
+        roles: [...target.roles, { id: `role_${ts}`, title: "", vacancies: 1, isActive: true }],
+      };
+      return next;
+    });
+  }
+
+  function updateRoleInsideDepartment(deptIdx: number, roleIdx: number, patch: Partial<DeptRoleItem>) {
+    updateDepartments((prev) => {
+      const next = [...prev];
+      const target = next[deptIdx];
+      if (!target) return prev;
+      const nextRoles = [...target.roles];
+      nextRoles[roleIdx] = { ...nextRoles[roleIdx], ...patch };
+      next[deptIdx] = { ...target, roles: nextRoles };
+      return next;
+    });
+  }
+
+  function removeRoleInsideDepartment(deptIdx: number, roleIdx: number) {
+    updateDepartments((prev) => {
+      const next = [...prev];
+      const target = next[deptIdx];
+      if (!target) return prev;
+      next[deptIdx] = { ...target, roles: target.roles.filter((_, i) => i !== roleIdx) };
+      return next;
+    });
   }
 
   function handleBulkImportRoles() {
@@ -340,26 +478,29 @@ export function AdminCareers() {
       }
       return {
         id: `role_${Date.now().toString(36)}_${i}`,
-        department: draft.department || "General",
+        department: draft.department || "Department 1",
         title: line,
         vacancies: 1,
         isActive: true,
       };
     });
-    setDraft((prev) => ({ ...prev, roles: [...prev.roles, ...imported] }));
+    updateDepartments((prev) => {
+      const combined = [...flattenDeptGroups(prev), ...imported];
+      return groupRolesByDepartment(combined);
+    });
     setBulkRoleText("");
     setShowBulkRoleBox(false);
-    showSuccess(`Added ${imported.length} role(s) to this form's dropdown.`);
+    showSuccess(`Added ${imported.length} role(s) grouped by department.`);
   }
 
   // Google Forms Question Builders
-  function addCustomField(type: CareerFieldType = "text", preset?: Omit<CareerFormField, "id">) {
-    const id = `q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
+  function addCustomField(type: CareerFieldType = "text", preset?: Omit<CareerFormField, "id">, customId?: string) {
+    const id = customId ?? `q_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 5)}`;
     const nextField: CareerFormField = preset
       ? { id, ...preset }
       : {
           id,
-          label: type === "section" ? "New Section" : "Untitled Question",
+          label: type === "section" ? "Section Title" : "Question",
           type,
           required: false,
           placeholder: "",
@@ -367,6 +508,29 @@ export function AdminCareers() {
         };
     setDraft((prev) => ({ ...prev, fields: [...prev.fields, nextField] }));
     setFocusedFieldId(id);
+  }
+
+  function isPresetActive(preset: (typeof QUICK_QUESTION_PRESETS)[number]): boolean {
+    const targetLabel = preset.field.label.trim().toLowerCase();
+    return draft.fields.some(
+      (f) => f.id === preset.key || f.label.trim().toLowerCase() === targetLabel
+    );
+  }
+
+  function togglePresetQuestion(preset: (typeof QUICK_QUESTION_PRESETS)[number]) {
+    const targetLabel = preset.field.label.trim().toLowerCase();
+    const exists = isPresetActive(preset);
+    if (exists) {
+      setDraft((prev) => ({
+        ...prev,
+        fields: prev.fields.filter(
+          (f) => f.id !== preset.key && f.label.trim().toLowerCase() !== targetLabel
+        ),
+      }));
+      if (focusedFieldId === preset.key) setFocusedFieldId(null);
+    } else {
+      addCustomField(preset.field.type, preset.field, preset.key);
+    }
   }
 
   function duplicateField(idx: number) {
@@ -427,14 +591,17 @@ export function AdminCareers() {
       return;
     }
 
-    const cleanRoles = draft.roles
-      .map((r) => ({ ...r, title: r.title.trim(), department: r.department?.trim() || undefined }))
-      .filter((r) => r.title.length > 0);
+    const cleanRoles = flattenDeptGroups(deptGroups);
+    const activeDeptCount = deptGroups.filter((g) => g.roles.some((r) => r.title.trim())).length;
+    const totalVacancies = cleanRoles.reduce((acc, r) => acc + (r.vacancies || 1), 0);
+    const autoDeptSummary =
+      draft.department?.trim() ||
+      (activeDeptCount > 0 ? `${activeDeptCount} Department${activeDeptCount > 1 ? "s" : ""} (${totalVacancies} Openings)` : null);
 
     const payload: UpsertCareerFormInput = {
       ...draft,
       title: draft.title.trim(),
-      department: draft.department?.trim() || null,
+      department: autoDeptSummary,
       employmentType: draft.employmentType?.trim() || null,
       location: draft.location?.trim() || null,
       description: draft.description?.trim() || null,
@@ -856,12 +1023,12 @@ export function AdminCareers() {
 
           {/* Right Column: Google-Forms-style Canvas */}
           <div className="xl:col-span-8">
-            <form onSubmit={saveCareerForm} className="space-y-4">
+            <form ref={builderFormRef} onSubmit={saveCareerForm} className="space-y-4">
               {/* Top Action Bar (like Google Forms Publish bar) */}
               <div className="rounded-2xl border border-slate-200 bg-white px-5 py-3.5 shadow-sm flex flex-wrap items-center justify-between gap-3 sticky top-20 z-10">
                 <div className="flex items-center gap-3">
                   <span className="text-sm font-bold text-slate-900">
-                    {editingFormId ? "Editing Form" : "New Form"}
+                    {editingFormId ? "Editing Form" : "New Blank Form"}
                   </span>
                   <label className="inline-flex items-center gap-2 rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-800 cursor-pointer">
                     <input
@@ -892,11 +1059,16 @@ export function AdminCareers() {
               </div>
 
               {/* Card 1: Google-Forms Header Card */}
-              <div className="rounded-2xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+              <div
+                className={`rounded-2xl border bg-white shadow-sm overflow-hidden transition-all ${
+                  builderHighlight ? "border-blue-500 ring-4 ring-blue-500/20" : "border-slate-200"
+                }`}
+              >
                 <div className="h-2.5 bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600" />
                 <div className="p-6 space-y-4">
                   <div>
                     <input
+                      ref={titleInputRef}
                       type="text"
                       required
                       value={draft.title}
@@ -961,30 +1133,30 @@ export function AdminCareers() {
                 </div>
               </div>
 
-              {/* Card 2: Job Roles Dropdown Manager */}
+              {/* Card 2: Department-Grouped Job Roles Dropdown Manager */}
               <div className="rounded-2xl border border-slate-200 bg-white shadow-sm p-6 space-y-4">
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
                   <div>
                     <div className="flex items-center gap-2">
                       <Briefcase size={16} className="text-blue-600" />
                       <h3 className="text-base font-bold text-slate-900 font-poppins">
-                        Job Roles Dropdown Menu ({draft.roles.filter((r) => r.isActive && r.title.trim()).length} Active)
+                        Departments &amp; Job Roles ({deptGroups.length} Dept{deptGroups.length === 1 ? "" : "s"} •{" "}
+                        {draft.roles.filter((r) => r.isActive && r.title.trim()).length} Active Roles)
                       </h3>
                     </div>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      Add all job roles for this form. Users select their preferred role from a clean dropdown menu — and Part 2 auto-syncs every role!
+                      Add as many Departments as you want (Department 1, Department 2, …) and add Job Roles inside each department. Applicants pick from a grouped dropdown menu!
                     </p>
                   </div>
 
                   <div className="flex flex-wrap gap-2">
                     <button
                       type="button"
-                      onClick={() =>
-                        setDraft((d) => ({
-                          ...d,
-                          roles: GHARCARE_20_ROLES.map((r) => ({ ...r })),
-                        }))
-                      }
+                      onClick={() => {
+                        const loaded = GHARCARE_20_ROLES.map((r) => ({ ...r }));
+                        setDeptGroups(groupRolesByDepartment(loaded));
+                        setDraft((d) => ({ ...d, roles: loaded }));
+                      }}
                       className="rounded-xl border border-indigo-200 bg-indigo-50 px-3 py-1.5 text-xs font-semibold text-indigo-700 hover:bg-indigo-100"
                     >
                       Load GharCare 20 Roles
@@ -998,10 +1170,10 @@ export function AdminCareers() {
                     </button>
                     <button
                       type="button"
-                      onClick={addRoleRow}
+                      onClick={addDepartmentGroup}
                       className="inline-flex items-center gap-1 rounded-xl bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700"
                     >
-                      <Plus size={13} /> Add Role
+                      <Plus size={13} /> Add Department
                     </button>
                   </div>
                 </div>
@@ -1009,7 +1181,7 @@ export function AdminCareers() {
                 {showBulkRoleBox ? (
                   <div className="rounded-xl border border-blue-200 bg-blue-50/50 p-4 space-y-2">
                     <div className="text-xs font-semibold text-blue-900">
-                      Paste one role per line (optional format: <code className="bg-white px-1 rounded">Department | Role Title | Vacancies</code>)
+                      Paste one role per line (format: <code className="bg-white px-1 rounded">Department | Role Title | Vacancies</code>)
                     </div>
                     <textarea
                       rows={4}
@@ -1037,66 +1209,121 @@ export function AdminCareers() {
                   </div>
                 ) : null}
 
-                {draft.roles.length === 0 ? (
+                {deptGroups.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50 py-5 px-4 text-center text-xs text-slate-500">
-                    No sub-roles added (applicants will apply directly to the Form Title). Click <strong>+ Add Role</strong> or <strong>Load GharCare 20 Roles</strong> to enable a Job Role Dropdown Menu.
+                    No departments added (applicants will apply directly to the Form Title). Click <strong>+ Add Department</strong> to create Department 1 and add roles inside it.
                   </div>
                 ) : (
-                  <div className="space-y-2 max-h-80 overflow-y-auto pr-1">
-                    {draft.roles.map((r, idx) => (
-                      <div
-                        key={r.id}
-                        className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-xl border border-slate-200 bg-slate-50/60 p-2.5"
-                      >
-                        <div className="sm:col-span-5">
-                          <input
-                            type="text"
-                            value={r.title}
-                            onChange={(e) => updateRoleRow(idx, { title: e.target.value })}
-                            placeholder="Job Role Title *"
-                            className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 outline-none focus:border-blue-600"
-                          />
+                  <div className="space-y-3">
+                    {deptGroups.map((dept, deptIdx) => {
+                      const activeCount = dept.roles.filter((r) => r.isActive && r.title.trim()).length;
+                      return (
+                        <div key={dept.id} className="rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                          <div className="flex flex-col sm:flex-row sm:items-center gap-2 justify-between">
+                            <div className="flex items-center gap-2 flex-1">
+                              <span className="inline-flex items-center justify-center rounded-lg bg-blue-600 text-white text-[11px] font-bold px-2.5 py-1 shrink-0">
+                                Dept {deptIdx + 1}
+                              </span>
+                              <input
+                                type="text"
+                                value={dept.name}
+                                onChange={(e) => updateDepartmentName(deptIdx, e.target.value)}
+                                placeholder={`Department ${deptIdx + 1} Name (e.g. Technology & Development)`}
+                                className="flex-1 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-bold text-slate-900 outline-none focus:border-blue-600"
+                              />
+                              <span className="text-[11px] font-semibold text-slate-500 shrink-0 hidden sm:inline">
+                                {activeCount} role{activeCount === 1 ? "" : "s"}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              <button
+                                type="button"
+                                onClick={() => addRoleInsideDepartment(deptIdx)}
+                                className="inline-flex items-center gap-1 rounded-xl border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 hover:bg-blue-100"
+                              >
+                                <Plus size={13} /> Add Role
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => removeDepartmentGroup(deptIdx)}
+                                className="rounded-xl border border-rose-200 bg-white p-1.5 text-rose-600 hover:bg-rose-50"
+                                title="Delete this department"
+                              >
+                                <Trash2 size={13} />
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2 pl-1 sm:pl-3">
+                            {dept.roles.map((r, roleIdx) => (
+                              <div
+                                key={r.id}
+                                className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center rounded-xl border border-slate-200 bg-white p-2.5"
+                              >
+                                <div className="sm:col-span-8">
+                                  <input
+                                    type="text"
+                                    value={r.title}
+                                    onChange={(e) =>
+                                      updateRoleInsideDepartment(deptIdx, roleIdx, { title: e.target.value })
+                                    }
+                                    placeholder={`Role ${roleIdx + 1} Title (e.g. Frontend Developer)`}
+                                    className="w-full rounded-lg border border-slate-200 bg-slate-50/50 focus:bg-white px-2.5 py-1.5 text-xs font-medium text-slate-900 outline-none focus:border-blue-600"
+                                  />
+                                </div>
+                                <div className="sm:col-span-2">
+                                  <div className="flex items-center gap-1">
+                                    <span className="text-[10px] text-slate-400">Qty</span>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={999}
+                                      value={r.vacancies ?? 1}
+                                      onChange={(e) =>
+                                        updateRoleInsideDepartment(deptIdx, roleIdx, {
+                                          vacancies: Math.max(1, Number(e.target.value) || 1),
+                                        })
+                                      }
+                                      title="Vacancies"
+                                      className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-center outline-none focus:border-blue-600"
+                                    />
+                                  </div>
+                                </div>
+                                <div className="sm:col-span-2 flex items-center justify-end gap-2">
+                                  <label className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 cursor-pointer">
+                                    <input
+                                      type="checkbox"
+                                      checked={r.isActive}
+                                      onChange={(e) =>
+                                        updateRoleInsideDepartment(deptIdx, roleIdx, { isActive: e.target.checked })
+                                      }
+                                    />
+                                    Live
+                                  </label>
+                                  <button
+                                    type="button"
+                                    onClick={() => removeRoleInsideDepartment(deptIdx, roleIdx)}
+                                    className="rounded-lg border border-rose-200 bg-white p-1 text-rose-600 hover:bg-rose-50"
+                                    title="Remove role"
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
                         </div>
-                        <div className="sm:col-span-4">
-                          <input
-                            type="text"
-                            value={r.department ?? ""}
-                            onChange={(e) => updateRoleRow(idx, { department: e.target.value })}
-                            placeholder="Department (e.g. Tech)"
-                            className="w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-700 outline-none focus:border-blue-600"
-                          />
-                        </div>
-                        <div className="sm:col-span-1">
-                          <input
-                            type="number"
-                            min={1}
-                            max={999}
-                            value={r.vacancies ?? 1}
-                            onChange={(e) => updateRoleRow(idx, { vacancies: Math.max(1, Number(e.target.value) || 1) })}
-                            title="Vacancies"
-                            className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-center outline-none focus:border-blue-600"
-                          />
-                        </div>
-                        <div className="sm:col-span-2 flex items-center justify-end gap-2">
-                          <label className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-600 cursor-pointer">
-                            <input
-                              type="checkbox"
-                              checked={r.isActive}
-                              onChange={(e) => updateRoleRow(idx, { isActive: e.target.checked })}
-                            />
-                            Live
-                          </label>
-                          <button
-                            type="button"
-                            onClick={() => removeRoleRow(idx)}
-                            className="rounded-lg border border-rose-200 bg-white p-1 text-rose-600 hover:bg-rose-50"
-                            title="Remove role"
-                          >
-                            <Trash2 size={12} />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      onClick={addDepartmentGroup}
+                      className="w-full rounded-xl border-2 border-dashed border-blue-200 bg-blue-50/40 hover:bg-blue-50 py-2.5 text-xs font-semibold text-blue-700 flex items-center justify-center gap-1.5 transition-colors"
+                    >
+                      <Plus size={14} /> Add Another Department (Department {deptGroups.length + 1})
+                    </button>
                   </div>
                 )}
               </div>
@@ -1142,15 +1369,21 @@ export function AdminCareers() {
                     >
                       <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-start">
                         <div className="sm:col-span-7">
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                            {field.type === "section" ? "Section Heading" : `Question #${idx + 1}`}
+                          </label>
                           <input
                             type="text"
                             value={field.label}
                             onChange={(e) => updateField(idx, { label: e.target.value })}
-                            placeholder={field.type === "section" ? "Section Title" : "Question"}
+                            placeholder={field.type === "section" ? "Section Title" : "Enter your question…"}
                             className="w-full rounded-xl bg-slate-50 border border-slate-200 px-3.5 py-2.5 text-sm font-semibold text-slate-900 focus:bg-white focus:border-blue-600 outline-none"
                           />
                         </div>
                         <div className="sm:col-span-5">
+                          <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">
+                            Answer Format (Type)
+                          </label>
                           <select
                             value={field.type}
                             onChange={(e) => updateField(idx, { type: e.target.value as CareerFieldType })}
@@ -1297,7 +1530,7 @@ export function AdminCareers() {
                 })}
               </div>
 
-              {/* Google-Forms-style Quick Add Toolbar + Preset Chips */}
+              {/* Google-Forms-style Quick Add Toolbar + Toggleable Preset Chips */}
               <div className="rounded-2xl border border-dashed border-blue-300 bg-white p-5 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex flex-wrap gap-2">
@@ -1310,36 +1543,41 @@ export function AdminCareers() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => addCustomField("select")}
-                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
-                    >
-                      <ListChecks size={14} /> Add Dropdown
-                    </button>
-                    <button
-                      type="button"
                       onClick={() => addCustomField("section")}
                       className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-100"
                     >
                       <Heading size={14} /> Add Section
                     </button>
                   </div>
+                  <span className="text-[11px] text-slate-500">
+                    Tip: Change any question&apos;s format (Dropdown, Multiple Choice, Checkboxes, etc.) inside its card above.
+                  </span>
                 </div>
 
-                <div className="pt-2 border-t border-slate-100">
-                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                    One-Click Preset Questions (Add as many as you want)
+                <div className="pt-3 border-t border-slate-100">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-500 mb-2">
+                    One-Click Preset Questions (Click <span className="text-blue-600">+</span> to add, click highlighted <span className="text-rose-600">−</span> to remove)
                   </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {QUICK_QUESTION_PRESETS.map((preset) => (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        onClick={() => addCustomField(preset.field.type, preset.field)}
-                        className="rounded-lg border border-slate-200 bg-slate-50 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors"
-                      >
-                        {preset.label}
-                      </button>
-                    ))}
+                  <div className="flex flex-wrap gap-2">
+                    {QUICK_QUESTION_PRESETS.map((preset) => {
+                      const active = isPresetActive(preset);
+                      return (
+                        <button
+                          key={preset.key}
+                          type="button"
+                          onClick={() => togglePresetQuestion(preset)}
+                          title={active ? `Remove "${preset.label}"` : `Add "${preset.label}"`}
+                          className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition-all ${
+                            active
+                              ? "border-blue-600 bg-blue-600 text-white shadow-sm hover:bg-rose-600 hover:border-rose-600"
+                              : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-blue-50 hover:border-blue-300 hover:text-blue-700"
+                          }`}
+                        >
+                          {active ? <Minus size={13} /> : <Plus size={13} />}
+                          <span>{preset.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 </div>
               </div>
@@ -2040,14 +2278,67 @@ export function AdminCareers() {
                 <div>• Resume * (PDF/DOCX or Written) &nbsp;• CV * (Written or PDF/DOCX)</div>
               </div>
 
-              {draft.fields.map((f) => (
-                <div key={f.id} className="rounded-2xl bg-white border border-slate-200 p-4">
-                  <div className="text-xs font-semibold text-slate-800">
-                    {f.label} {f.required ? <span className="text-rose-500">*</span> : null}
+              {draft.fields.map((f) => {
+                if (f.type === "section") {
+                  return (
+                    <div key={f.id} className="rounded-2xl bg-blue-950 text-white px-5 py-3.5">
+                      <div className="text-sm font-bold">{f.label}</div>
+                      {f.helpText ? <div className="text-xs text-blue-200 mt-0.5">{f.helpText}</div> : null}
+                    </div>
+                  );
+                }
+                return (
+                  <div key={f.id} className="rounded-2xl bg-white border border-slate-200 p-4 space-y-2">
+                    <div className="text-xs font-semibold text-slate-900">
+                      {f.label} {f.required ? <span className="text-rose-500">*</span> : null}
+                    </div>
+                    {f.type === "select" ? (
+                      <select className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs text-slate-700">
+                        <option value="">Choose an option…</option>
+                        {(f.options ?? []).map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    ) : f.type === "radio" ? (
+                      <div className="space-y-1.5">
+                        {(f.options ?? []).map((opt) => (
+                          <div key={opt} className="flex items-center gap-2 text-xs text-slate-700">
+                            <span className="h-3.5 w-3.5 rounded-full border border-slate-400 inline-block" />
+                            <span>{opt}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : f.type === "checkboxes" ? (
+                      <div className="space-y-1.5">
+                        {(f.options ?? []).map((opt) => (
+                          <div key={opt} className="flex items-center gap-2 text-xs text-slate-700">
+                            <span className="h-3.5 w-3.5 rounded border border-slate-400 inline-block" />
+                            <span>{opt}</span>
+                          </div>
+                        ))}
+                      </div>
+                    ) : f.type === "scale" ? (
+                      <div className="flex gap-1.5">
+                        {[1, 2, 3, 4, 5].map((n) => (
+                          <span key={n} className="h-8 w-8 rounded-lg border border-slate-300 inline-flex items-center justify-center text-xs font-semibold text-slate-600">
+                            {n}
+                          </span>
+                        ))}
+                      </div>
+                    ) : f.type === "textarea" ? (
+                      <div className="h-14 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-400">
+                        {f.placeholder || "Long answer text…"}
+                      </div>
+                    ) : (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-400">
+                        {f.placeholder || `${f.type} answer…`}
+                      </div>
+                    )}
                   </div>
-                  <div className="text-[11px] text-slate-400 mt-0.5 uppercase">{f.type}</div>
-                </div>
-              ))}
+                );
+              })}
             </motion.div>
           </motion.div>
         ) : null}
