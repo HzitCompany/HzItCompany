@@ -101,6 +101,7 @@ export function uploadFileToSignedUrlWithProgress(
 
 export type CareerApplyPayload = {
   formId?: number;
+  selectedRole?: string;
   fullName: string;
   email: string;
   phone: string;

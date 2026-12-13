@@ -110,9 +110,12 @@ export type CareerFieldType =
   | "select"
   | "radio"
   | "checkbox"
+  | "checkboxes"
   | "number"
   | "url"
-  | "date";
+  | "date"
+  | "scale"
+  | "section";
 
 export type CareerFormField = {
   id: string;
@@ -122,6 +125,14 @@ export type CareerFormField = {
   placeholder?: string;
   helpText?: string;
   options?: string[];
+};
+
+export type CareerFormRole = {
+  id: string;
+  title: string;
+  department?: string;
+  vacancies: number;
+  isActive: boolean;
 };
 
 export type CareerForm = {
@@ -136,6 +147,7 @@ export type CareerForm = {
   description: string | null;
   is_live: boolean;
   deadline: string | null;
+  roles: CareerFormRole[];
   fields: CareerFormField[];
   total_applications?: number;
   shortlisted_count?: number;
@@ -149,6 +161,7 @@ export type UpsertCareerFormInput = {
   description?: string | null;
   isLive: boolean;
   deadline?: string | null;
+  roles: CareerFormRole[];
   fields: CareerFormField[];
 };
 
@@ -157,11 +170,18 @@ export type AdminCareerFormFilters = {
     id: number;
     title: string;
     is_live: boolean;
+    roles?: CareerFormRole[];
     total_count: number;
     shortlisted_count: number;
   }>;
   legacyPositions: Array<{
     position: string;
+    total_count: number;
+    shortlisted_count: number;
+  }>;
+  roleFilters?: Array<{
+    title: string;
+    department?: string;
     total_count: number;
     shortlisted_count: number;
   }>;
@@ -184,12 +204,13 @@ export async function deleteAdminCareerForm(id: number) {
 }
 
 export async function fetchAdminCareers(
-  opts?: { q?: string; status?: CareerApplicationStatus; formId?: string; limit?: number }
+  opts?: { q?: string; status?: CareerApplicationStatus; formId?: string; role?: string; limit?: number }
 ) {
   const params = new URLSearchParams();
   if (opts?.q) params.set("q", opts.q);
   if (opts?.status) params.set("status", opts.status);
   if (opts?.formId && opts.formId !== "all") params.set("formId", opts.formId);
+  if (opts?.role && opts.role !== "all") params.set("role", opts.role);
   if (typeof opts?.limit === "number") params.set("limit", String(opts.limit));
   const q = params.toString();
   return getJson<{ ok: true; items: any[]; formFilters?: AdminCareerFormFilters }>(
@@ -199,10 +220,10 @@ export async function fetchAdminCareers(
 
 export async function publishShortlistNotification(
   formId: number,
-  input?: { includeNames?: boolean; customMessage?: string }
+  input?: { includeNames?: boolean; customMessage?: string; role?: string }
 ) {
   return postJson<
-    { includeNames?: boolean; customMessage?: string },
+    { includeNames?: boolean; customMessage?: string; role?: string },
     { ok: true; id: number; shortlistedCount: number }
   >(`/api/admin/careers/forms/${formId}/publish-shortlist`, input ?? {});
 }

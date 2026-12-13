@@ -206,8 +206,11 @@ create table if not exists career_forms (
   description text null,
   is_live boolean not null default true,
   deadline timestamptz null,
+  roles jsonb not null default '[]'::jsonb,
   fields jsonb not null default '[]'::jsonb
 );
+
+alter table career_forms add column if not exists roles jsonb not null default '[]'::jsonb;
 
 create index if not exists idx_career_forms_live on career_forms (is_live, created_at desc);
 

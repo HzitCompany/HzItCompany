@@ -92,6 +92,11 @@ export function Careers() {
     const set = new Set<string>();
     forms.forEach((f) => {
       if (f.department?.trim()) set.add(f.department.trim());
+      if (Array.isArray(f.roles)) {
+        f.roles.forEach((r) => {
+          if (r.isActive && r.department?.trim()) set.add(r.department.trim());
+        });
+      }
     });
     return Array.from(set).sort();
   }, [forms]);
@@ -99,11 +104,27 @@ export function Careers() {
   const filteredForms = useMemo(() => {
     const queryLower = q.trim().toLowerCase();
     return forms.filter((f) => {
-      if (department !== "all" && (f.department ?? "").trim() !== department) return false;
+      const hasDept =
+        department === "all" ||
+        (f.department ?? "").trim() === department ||
+        (Array.isArray(f.roles) &&
+          f.roles.some((r) => r.isActive && (r.department ?? "").trim() === department));
+      if (!hasDept) return false;
       if (!queryLower) return true;
-      return [f.title, f.department, f.employment_type, f.location, f.description]
-        .filter(Boolean)
-        .some((v) => String(v).toLowerCase().includes(queryLower));
+      const roleMatch =
+        Array.isArray(f.roles) &&
+        f.roles.some(
+          (r) =>
+            r.isActive &&
+            (r.title.toLowerCase().includes(queryLower) ||
+              (r.department ?? "").toLowerCase().includes(queryLower))
+        );
+      return (
+        roleMatch ||
+        [f.title, f.department, f.employment_type, f.location, f.description]
+          .filter(Boolean)
+          .some((v) => String(v).toLowerCase().includes(queryLower))
+      );
     });
   }, [forms, q, department]);
 
@@ -301,11 +322,38 @@ export function Careers() {
                       {form.description ? (
                         <p className="mt-3 text-sm text-slate-600 line-clamp-3 leading-relaxed">{form.description}</p>
                       ) : null}
+
+                      {Array.isArray(form.roles) && form.roles.filter((r) => r.isActive).length > 0 ? (
+                        <div className="mt-4">
+                          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 mb-2">
+                            {form.roles.filter((r) => r.isActive).length} Roles Available in Dropdown (click a role or open form)
+                          </div>
+                          <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1">
+                            {form.roles
+                              .filter((r) => r.isActive)
+                              .map((r) => (
+                                <button
+                                  key={r.id}
+                                  type="button"
+                                  disabled={deadlinePassed}
+                                  onClick={() =>
+                                    guardNavigate(
+                                      `/careers/apply/${form.id}?role=${encodeURIComponent(r.title)}`
+                                    )
+                                  }
+                                  className="rounded-lg border border-slate-200 bg-slate-50 hover:border-blue-400 hover:bg-blue-50 hover:text-blue-700 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors"
+                                >
+                                  {r.title}
+                                </button>
+                              ))}
+                          </div>
+                        </div>
+                      ) : null}
                     </div>
 
                     <div className="mt-6 pt-4 border-t border-slate-100 flex items-center justify-between gap-3">
                       <div className="text-xs text-slate-500">
-                        Resume &amp; CV required • {(form.fields ?? []).length} custom question{(form.fields ?? []).length === 1 ? "" : "s"}
+                        Resume &amp; CV required • {(form.fields ?? []).length} question{(form.fields ?? []).length === 1 ? "" : "s"}
                       </div>
 
                       <button
@@ -314,7 +362,13 @@ export function Careers() {
                         onClick={() => guardNavigate(`/careers/apply/${form.id}`)}
                         className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm transition-all"
                       >
-                        {deadlinePassed ? "Closed" : isAuthed ? "Fill Form" : "Sign In & Apply"}
+                        {deadlinePassed
+                          ? "Closed"
+                          : isAuthed
+                            ? Array.isArray(form.roles) && form.roles.filter((r) => r.isActive).length > 0
+                              ? "Open Form & Choose Role"
+                              : "Fill Form"
+                            : "Sign In & Apply"}
                         {!deadlinePassed ? <ArrowRight size={14} /> : null}
                       </button>
                     </div>

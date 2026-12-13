@@ -7,24 +7,39 @@ export const careerFieldTypeSchema = z.enum([
   "select",
   "radio",
   "checkbox",
+  "checkboxes",
   "number",
   "url",
   "date",
+  "scale",
+  "section",
 ]);
 
 export const careerFieldSchema = z
   .object({
     id: z.string().min(1).max(80),
-    label: z.string().min(1).max(160),
+    label: z.string().min(1).max(200),
     type: careerFieldTypeSchema,
     required: z.boolean().default(false),
-    placeholder: z.string().max(200).optional(),
-    helpText: z.string().max(300).optional(),
-    options: z.array(z.string().min(1).max(120)).max(50).optional(),
+    placeholder: z.string().max(240).optional(),
+    helpText: z.string().max(400).optional(),
+    options: z.array(z.string().min(1).max(160)).max(60).optional(),
   })
   .strict();
 
 export type CareerFormField = z.infer<typeof careerFieldSchema>;
+
+export const careerRoleSchema = z
+  .object({
+    id: z.string().min(1).max(80),
+    title: z.string().min(1).max(160),
+    department: z.string().max(120).optional(),
+    vacancies: z.number().int().min(1).max(999).default(1),
+    isActive: z.boolean().default(true),
+  })
+  .strict();
+
+export type CareerFormRole = z.infer<typeof careerRoleSchema>;
 
 export const upsertCareerFormSchema = z
   .object({
@@ -35,7 +50,8 @@ export const upsertCareerFormSchema = z
     description: z.string().max(4000).optional().nullable(),
     isLive: z.boolean().default(true),
     deadline: z.string().datetime({ offset: true }).optional().nullable().or(z.literal("")),
-    fields: z.array(careerFieldSchema).max(40).default([]),
+    roles: z.array(careerRoleSchema).max(200).default([]),
+    fields: z.array(careerFieldSchema).max(60).default([]),
   })
   .strict();
 
@@ -49,6 +65,30 @@ export function slugifyTitle(title: string): string {
   return base || "career-role";
 }
 
+export function sanitizeRoleDefinitions(roles: CareerFormRole[]): CareerFormRole[] {
+  const seenIds = new Set<string>();
+  return roles
+    .map((r, idx) => {
+      const title = sanitizePlainText(r.title);
+      if (!title) return null;
+      const cleanId =
+        r.id
+          .trim()
+          .replace(/[^a-zA-Z0-9_-]+/g, "_")
+          .slice(0, 60) || `role_${idx + 1}`;
+      const uniqueId = seenIds.has(cleanId) ? `${cleanId}_${idx + 1}` : cleanId;
+      seenIds.add(uniqueId);
+      return {
+        id: uniqueId,
+        title,
+        department: r.department ? sanitizePlainText(r.department) : undefined,
+        vacancies: Number.isFinite(r.vacancies) && r.vacancies >= 1 ? Math.floor(r.vacancies) : 1,
+        isActive: Boolean(r.isActive),
+      };
+    })
+    .filter((r): r is NonNullable<typeof r> => r !== null);
+}
+
 export function sanitizeFieldDefinitions(fields: CareerFormField[]): CareerFormField[] {
   const seenIds = new Set<string>();
   return fields.map((f, idx) => {
@@ -60,16 +100,16 @@ export function sanitizeFieldDefinitions(fields: CareerFormField[]): CareerFormF
     const uniqueId = seenIds.has(cleanId) ? `${cleanId}_${idx + 1}` : cleanId;
     seenIds.add(uniqueId);
 
-    const options =
-      f.type === "select" || f.type === "radio"
-        ? (f.options ?? []).map((o) => sanitizePlainText(o)).filter(Boolean)
-        : undefined;
+    const needsOptions = f.type === "select" || f.type === "radio" || f.type === "checkboxes";
+    const options = needsOptions
+      ? (f.options ?? []).map((o) => sanitizePlainText(o)).filter(Boolean)
+      : undefined;
 
     return {
       id: uniqueId,
       label: sanitizePlainText(f.label),
       type: f.type,
-      required: Boolean(f.required),
+      required: f.type === "section" ? false : Boolean(f.required),
       placeholder: f.placeholder ? sanitizePlainText(f.placeholder) : undefined,
       helpText: f.helpText ? sanitizePlainText(f.helpText) : undefined,
       options,
@@ -80,11 +120,15 @@ export function sanitizeFieldDefinitions(fields: CareerFormField[]): CareerFormF
 export function validateAndSanitizeCustomAnswers(
   fields: CareerFormField[],
   rawAnswers: Record<string, unknown> | undefined
-): { ok: true; answers: Record<string, { label: string; value: string | boolean }> } | { ok: false; error: string } {
+):
+  | { ok: true; answers: Record<string, { label: string; value: string | boolean | string[] }> }
+  | { ok: false; error: string } {
   const input = rawAnswers ?? {};
-  const result: Record<string, { label: string; value: string | boolean }> = {};
+  const result: Record<string, { label: string; value: string | boolean | string[] }> = {};
 
   for (const field of fields) {
+    if (field.type === "section") continue;
+
     const raw = input[field.id];
 
     if (field.type === "checkbox") {
@@ -93,6 +137,22 @@ export function validateAndSanitizeCustomAnswers(
         return { ok: false, error: `"${field.label}" is required.` };
       }
       result[field.id] = { label: field.label, value: checked };
+      continue;
+    }
+
+    if (field.type === "checkboxes") {
+      const arr = Array.isArray(raw)
+        ? raw
+            .map((v) => (typeof v === "string" ? sanitizePlainText(v) : ""))
+            .filter(Boolean)
+        : [];
+      const validArr = field.options?.length ? arr.filter((item) => field.options!.includes(item)) : arr;
+      if (field.required && validArr.length === 0) {
+        return { ok: false, error: `Please select at least one option for "${field.label}".` };
+      }
+      if (validArr.length > 0 || field.required) {
+        result[field.id] = { label: field.label, value: validArr };
+      }
       continue;
     }
 
@@ -110,6 +170,12 @@ export function validateAndSanitizeCustomAnswers(
       }
       if (field.type === "number" && !Number.isFinite(Number(str))) {
         return { ok: false, error: `"${field.label}" must be a valid number.` };
+      }
+      if (field.type === "scale") {
+        const n = Number(str);
+        if (!Number.isInteger(n) || n < 1 || n > 5) {
+          return { ok: false, error: `"${field.label}" rating must be between 1 and 5.` };
+        }
       }
       if ((field.type === "select" || field.type === "radio") && field.options?.length) {
         if (!field.options.includes(str)) {

@@ -9,7 +9,7 @@ import { HttpError } from "../middleware/errorHandler.js";
 import { getResumesBucketId, getSupabaseAdmin } from "../lib/supabase.js";
 import { getSchemaStatus } from "../lib/schema.js";
 import { sanitizePlainText } from "../lib/sanitize.js";
-import { type CareerFormField, validateAndSanitizeCustomAnswers } from "../lib/careerForms.js";
+import { type CareerFormField, type CareerFormRole, validateAndSanitizeCustomAnswers } from "../lib/careerForms.js";
 
 export const careersRouter = Router();
 
@@ -58,10 +58,11 @@ careersRouter.get("/forms", async (_req, res, next) => {
       description: string | null;
       is_live: boolean;
       deadline: string | null;
+      roles: CareerFormRole[];
       fields: CareerFormField[];
     }>(
       [
-        "select id, created_at, updated_at, title, slug, department, employment_type, location, description, is_live, deadline, fields",
+        "select id, created_at, updated_at, title, slug, department, employment_type, location, description, is_live, deadline, roles, fields",
         "from career_forms",
         "where is_live = true",
         "order by created_at desc"
@@ -83,7 +84,7 @@ careersRouter.get("/forms/:idOrSlug", async (req, res, next) => {
     const isNumeric = /^\d+$/.test(param);
     const rows = await query(
       [
-        "select id, created_at, updated_at, title, slug, department, employment_type, location, description, is_live, deadline, fields",
+        "select id, created_at, updated_at, title, slug, department, employment_type, location, description, is_live, deadline, roles, fields",
         "from career_forms",
         isNumeric ? "where id = $1 and is_live = true" : "where slug = $1 and is_live = true",
         "limit 1"
@@ -188,10 +189,11 @@ careersRouter.post("/upload-url", requireAuth, async (req: AuthedRequest, res, n
 const applySchema = z
   .object({
     formId: z.number().int().positive().optional(),
+    selectedRole: z.string().min(2).max(160).optional(),
     fullName: z.string().min(2).max(120),
     email: z.string().email().max(254),
     phone: z.string().min(8).max(20),
-    position: z.string().min(2).max(140).optional(),
+    position: z.string().min(2).max(160).optional(),
 
     // Optional legacy fields
     linkedinUrl: z.string().url().max(500).optional(),
@@ -262,7 +264,8 @@ careersRouter.post("/apply", requireAuth, async (req: AuthedRequest, res, next) 
     let formId: number | null = null;
     let formTitle: string | null = null;
     let resolvedPosition = parsed.data.position ? sanitizePlainText(parsed.data.position) : "";
-    let customAnswers: Record<string, { label: string; value: string | boolean }> = {};
+    let selectedDepartment: string | null = null;
+    let customAnswers: Record<string, { label: string; value: string | boolean | string[] }> = {};
 
     if (parsed.data.formId) {
       const formRows = await query<{
@@ -270,9 +273,10 @@ careersRouter.post("/apply", requireAuth, async (req: AuthedRequest, res, next) 
         title: string;
         is_live: boolean;
         deadline: string | null;
+        roles: CareerFormRole[];
         fields: CareerFormField[];
       }>(
-        "select id, title, is_live, deadline, fields from career_forms where id = $1 limit 1",
+        "select id, title, is_live, deadline, roles, fields from career_forms where id = $1 limit 1",
         [parsed.data.formId]
       );
       const form = formRows[0];
@@ -285,7 +289,21 @@ careersRouter.post("/apply", requireAuth, async (req: AuthedRequest, res, next) 
 
       formId = form.id;
       formTitle = form.title;
-      resolvedPosition = form.title;
+
+      const activeRoles = Array.isArray(form.roles) ? form.roles.filter((r) => r && r.isActive) : [];
+      if (activeRoles.length > 0) {
+        const requestedRole = sanitizePlainText(parsed.data.selectedRole ?? parsed.data.position ?? "");
+        const matchedRole = activeRoles.find(
+          (r) => r.title.toLowerCase() === requestedRole.toLowerCase() || r.id === requestedRole
+        );
+        if (!matchedRole) {
+          throw new HttpError(400, "Please select a valid job role from the dropdown.", true);
+        }
+        resolvedPosition = matchedRole.title;
+        selectedDepartment = matchedRole.department ?? null;
+      } else {
+        resolvedPosition = form.title;
+      }
 
       const fields = Array.isArray(form.fields) ? form.fields : [];
       const validatedAnswers = validateAndSanitizeCustomAnswers(fields, parsed.data.answers);
@@ -392,7 +410,8 @@ careersRouter.post("/apply", requireAuth, async (req: AuthedRequest, res, next) 
           experience: parsed.data.experience ? sanitizePlainText(parsed.data.experience) : null,
           portfolioUrl: parsed.data.portfolioUrl ?? null,
           linkedinUrl: parsed.data.linkedinUrl ?? null,
-          whyHireYou: parsed.data.whyHireYou ? sanitizePlainText(parsed.data.whyHireYou) : null
+          whyHireYou: parsed.data.whyHireYou ? sanitizePlainText(parsed.data.whyHireYou) : null,
+          selectedDepartment
         },
         customAnswers
       ]

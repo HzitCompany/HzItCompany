@@ -181,6 +181,7 @@ CREATE POLICY "Admins can update career applications" ON public.career_applicati
 -- RLS for career_forms and notifications
 -- ─────────────────────────────────────────────────────────────────────────────
 
+ALTER TABLE public.career_forms ADD COLUMN IF NOT EXISTS roles JSONB NOT NULL DEFAULT '[]'::jsonb;
 ALTER TABLE public.career_forms ENABLE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS "Public can read live career forms" ON public.career_forms;

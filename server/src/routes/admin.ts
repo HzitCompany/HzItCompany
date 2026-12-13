@@ -8,7 +8,7 @@ import { requireAuth, requireAdmin, type AuthedRequest } from "../middleware/aut
 import { HttpError } from "../middleware/errorHandler.js";
 import { getResumesBucketId, getSupabaseAdmin } from "../lib/supabase.js";
 import { sanitizePlainText } from "../lib/sanitize.js";
-import { sanitizeFieldDefinitions, slugifyTitle, upsertCareerFormSchema } from "../lib/careerForms.js";
+import { sanitizeFieldDefinitions, sanitizeRoleDefinitions, slugifyTitle, upsertCareerFormSchema } from "../lib/careerForms.js";
 
 export const adminRouter = Router();
 
@@ -472,6 +472,7 @@ adminRouter.post("/admin/career-forms", requireAuth, requireAdmin, async (req: A
     const slug = `${baseSlug}-${rand}`;
 
     const cleanFields = sanitizeFieldDefinitions(input.fields ?? []);
+    const cleanRoles = sanitizeRoleDefinitions(input.roles ?? []);
     const deadline = input.deadline ? new Date(input.deadline).toISOString() : null;
 
     const inserted = await query<{
@@ -481,8 +482,8 @@ adminRouter.post("/admin/career-forms", requireAuth, requireAdmin, async (req: A
       is_live: boolean;
     }>(
       [
-        "insert into career_forms (title, slug, department, employment_type, location, description, is_live, deadline, fields)",
-        "values ($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+        "insert into career_forms (title, slug, department, employment_type, location, description, is_live, deadline, roles, fields)",
+        "values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
         "returning id, title, slug, is_live"
       ].join("\n"),
       [
@@ -494,6 +495,7 @@ adminRouter.post("/admin/career-forms", requireAuth, requireAdmin, async (req: A
         input.description ? sanitizePlainText(input.description) : null,
         input.isLive,
         deadline,
+        JSON.stringify(cleanRoles),
         JSON.stringify(cleanFields)
       ]
     );
@@ -541,6 +543,7 @@ adminRouter.put("/admin/career-forms/:id", requireAuth, requireAdmin, async (req
     const input = parsed.data;
     const title = sanitizePlainText(input.title);
     const cleanFields = sanitizeFieldDefinitions(input.fields ?? []);
+    const cleanRoles = sanitizeRoleDefinitions(input.roles ?? []);
     const deadline = input.deadline ? new Date(input.deadline).toISOString() : null;
 
     const updated = await query(
@@ -553,7 +556,8 @@ adminRouter.put("/admin/career-forms/:id", requireAuth, requireAdmin, async (req
         "  description = $6,",
         "  is_live = $7,",
         "  deadline = $8,",
-        "  fields = $9,",
+        "  roles = $9,",
+        "  fields = $10,",
         "  updated_at = now()",
         "where id = $1",
         "returning *"
@@ -567,6 +571,7 @@ adminRouter.put("/admin/career-forms/:id", requireAuth, requireAdmin, async (req
         input.description ? sanitizePlainText(input.description) : null,
         input.isLive,
         deadline,
+        JSON.stringify(cleanRoles),
         JSON.stringify(cleanFields)
       ]
     );
@@ -618,6 +623,7 @@ adminRouter.get("/admin/careers", requireAuth, requireAdmin, async (req: AuthedR
     const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
     const statusRaw = typeof req.query.status === "string" ? req.query.status : undefined;
     const formFilterRaw = typeof req.query.formId === "string" ? req.query.formId.trim() : "";
+    const roleFilterRaw = typeof req.query.role === "string" ? req.query.role.trim() : "";
     const limitRaw = typeof req.query.limit === "string" ? Number(req.query.limit) : 200;
     const limit = Number.isFinite(limitRaw) ? Math.max(1, Math.min(500, Math.floor(limitRaw))) : 200;
 
@@ -637,9 +643,10 @@ adminRouter.get("/admin/careers", requireAuth, requireAdmin, async (req: AuthedR
         filterFormId = n;
       }
     }
+    const filterRole = roleFilterRaw && roleFilterRaw !== "all" ? roleFilterRaw : null;
 
     try {
-      const [rows, formFiltersRows, legacyPositionsRows] = await Promise.all([
+      const [rows, formFiltersRows, legacyPositionsRows, roleCountsRows] = await Promise.all([
         query(
           [
             "select ca.id, ca.created_at, ca.user_id, ca.submission_id, ca.form_id,",
@@ -652,21 +659,23 @@ adminRouter.get("/admin/careers", requireAuth, requireAdmin, async (req: AuthedR
             "where ($1::text is null or ca.status = $1)",
             "and ($2::bigint is null or ca.form_id = $2)",
             "and ($3::text is null or (ca.form_id is null and ca.position = $3))",
-            "and ($4::text = '' or ca.full_name ilike ('%' || $4 || '%') or ca.email ilike ('%' || $4 || '%') or ca.phone ilike ('%' || $4 || '%') or ca.position ilike ('%' || $4 || '%') or coalesce(cf.title, ca.form_title, '') ilike ('%' || $4 || '%') or ca.answers::text ilike ('%' || $4 || '%'))",
+            "and ($4::text is null or lower(ca.position) = lower($4))",
+            "and ($5::text = '' or ca.full_name ilike ('%' || $5 || '%') or ca.email ilike ('%' || $5 || '%') or ca.phone ilike ('%' || $5 || '%') or ca.position ilike ('%' || $5 || '%') or coalesce(cf.title, ca.form_title, '') ilike ('%' || $5 || '%') or ca.answers::text ilike ('%' || $5 || '%'))",
             "order by ca.created_at desc",
-            "limit $5"
+            "limit $6"
           ].join("\n"),
-          [parsedStatus.data ?? null, filterFormId, filterLegacyPos, q, limit]
+          [parsedStatus.data ?? null, filterFormId, filterLegacyPos, filterRole, q, limit]
         ),
         query<{
           id: number;
           title: string;
           is_live: boolean;
+          roles: Array<{ id: string; title: string; department?: string; vacancies?: number; isActive?: boolean }>;
           total_count: number;
           shortlisted_count: number;
         }>(
           [
-            "select cf.id, cf.title, cf.is_live,",
+            "select cf.id, cf.title, cf.is_live, cf.roles,",
             "       count(ca.id)::int as total_count,",
             "       count(ca.id) filter (where ca.status = 'shortlisted')::int as shortlisted_count",
             "from career_forms cf",
@@ -685,15 +694,70 @@ adminRouter.get("/admin/careers", requireAuth, requireAdmin, async (req: AuthedR
             "group by position",
             "order by total_count desc, position asc"
           ].join("\n")
-        )
+        ),
+        filterFormId
+          ? query<{ position: string; total_count: number; shortlisted_count: number }>(
+              [
+                "select position,",
+                "       count(*)::int as total_count,",
+                "       count(*) filter (where status = 'shortlisted')::int as shortlisted_count",
+                "from career_applications",
+                "where form_id = $1",
+                "group by position"
+              ].join("\n"),
+              [filterFormId]
+            )
+          : Promise.resolve([])
       ]);
+
+      // Build automated roleFilters for the selected form (all configured roles + any submitted counts)
+      const roleFilters: Array<{
+        title: string;
+        department?: string;
+        total_count: number;
+        shortlisted_count: number;
+      }> = [];
+      if (filterFormId) {
+        const selectedForm = formFiltersRows.find((f) => f.id === filterFormId);
+        const countMap = new Map<string, { total_count: number; shortlisted_count: number }>();
+        for (const rc of roleCountsRows) {
+          countMap.set(rc.position.toLowerCase(), {
+            total_count: rc.total_count,
+            shortlisted_count: rc.shortlisted_count,
+          });
+        }
+        const seen = new Set<string>();
+        const definedRoles = Array.isArray(selectedForm?.roles) ? selectedForm!.roles : [];
+        for (const r of definedRoles) {
+          if (!r?.title) continue;
+          const key = r.title.toLowerCase();
+          seen.add(key);
+          const counts = countMap.get(key);
+          roleFilters.push({
+            title: r.title,
+            department: r.department,
+            total_count: counts?.total_count ?? 0,
+            shortlisted_count: counts?.shortlisted_count ?? 0,
+          });
+        }
+        for (const rc of roleCountsRows) {
+          if (!seen.has(rc.position.toLowerCase())) {
+            roleFilters.push({
+              title: rc.position,
+              total_count: rc.total_count,
+              shortlisted_count: rc.shortlisted_count,
+            });
+          }
+        }
+      }
 
       return res.json({
         ok: true,
         items: rows,
         formFilters: {
           forms: formFiltersRows,
-          legacyPositions: legacyPositionsRows
+          legacyPositions: legacyPositionsRows,
+          roleFilters
         }
       });
     } catch (err: any) {
@@ -720,7 +784,8 @@ adminRouter.get("/admin/careers", requireAuth, requireAdmin, async (req: AuthedR
 const publishShortlistSchema = z
   .object({
     includeNames: z.boolean().default(false),
-    customMessage: z.string().max(1000).optional()
+    customMessage: z.string().max(1000).optional(),
+    role: z.string().max(160).optional()
   })
   .strict();
 
@@ -743,16 +808,25 @@ adminRouter.post("/admin/careers/forms/:formId/publish-shortlist", requireAuth, 
     const form = formRows[0];
     if (!form) return res.status(404).json({ ok: false, error: "Career form not found" });
 
+    const roleFilter = parsed.data.role?.trim() && parsed.data.role !== "all" ? parsed.data.role.trim() : null;
+
     // Only select full_name (NEVER email, phone, resume_path, or cv_path!)
     const shortlistedRows = await query<{ full_name: string }>(
-      "select full_name from career_applications where form_id = $1 and status = 'shortlisted' order by created_at asc",
-      [formId]
+      [
+        "select full_name from career_applications",
+        "where form_id = $1 and status = 'shortlisted'",
+        "  and ($2::text is null or lower(position) = lower($2))",
+        "order by created_at asc"
+      ].join("\n"),
+      [formId, roleFilter]
     );
 
     const count = shortlistedRows.length;
     if (count === 0) {
-      return res.status(400).json({ ok: false, error: "No shortlisted candidates found for this form yet." });
+      return res.status(400).json({ ok: false, error: "No shortlisted candidates found for this selection yet." });
     }
+
+    const targetLabel = roleFilter ? `${form.title} (${roleFilter})` : form.title;
 
     const names = parsed.data.includeNames
       ? shortlistedRows.map((r) => sanitizePlainText(r.full_name)).filter(Boolean)
@@ -760,7 +834,7 @@ adminRouter.post("/admin/careers/forms/:formId/publish-shortlist", requireAuth, 
 
     const message = parsed.data.customMessage?.trim()
       ? sanitizePlainText(parsed.data.customMessage)
-      : `${count} candidate${count > 1 ? "s have" : " has"} been shortlisted for ${form.title}. Sign in and check My Submissions for your personal application status.`;
+      : `${count} candidate${count > 1 ? "s have" : " has"} been shortlisted for ${targetLabel}. Sign in and check My Submissions for your personal application status.`;
 
     const inserted = await query<{ id: number }>(
       [
@@ -769,11 +843,11 @@ adminRouter.post("/admin/careers/forms/:formId/publish-shortlist", requireAuth, 
         "returning id"
       ].join("\n"),
       [
-        `Shortlist Released: ${form.title}`,
+        `Shortlist Released: ${targetLabel}`,
         message,
         form.id,
         JSON.stringify({
-          formTitle: form.title,
+          formTitle: targetLabel,
           shortlistedCount: count,
           ...(names ? { shortlistedNames: names } : {})
         })

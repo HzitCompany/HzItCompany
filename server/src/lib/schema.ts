@@ -87,8 +87,10 @@ export async function ensureCareerFeaturesSchema() {
       description text null,
       is_live boolean not null default true,
       deadline timestamptz null,
+      roles jsonb not null default '[]'::jsonb,
       fields jsonb not null default '[]'::jsonb
     )`,
+    `alter table career_forms add column if not exists roles jsonb not null default '[]'::jsonb`,
     `create index if not exists idx_career_forms_live on career_forms (is_live, created_at desc)`,
     `create table if not exists notifications (
       id bigserial primary key,
@@ -117,6 +119,103 @@ export async function ensureCareerFeaturesSchema() {
 
   for (const statement of ddl) {
     await pool.query(statement);
+  }
+
+  // Seed GharCare Project – Recruitment Positions (20 roles across 4 departments) once if no forms exist yet.
+  const existingForms = await pool.query<{ n: string }>("select count(*)::text as n from career_forms");
+  if (Number(existingForms.rows[0]?.n ?? 0) === 0) {
+    const gharcareRoles = [
+      { id: "role_1", title: "Technical Lead / CTO", department: "Technology & Development", vacancies: 1, isActive: true },
+      { id: "role_2", title: "Android App Developer", department: "Technology & Development", vacancies: 1, isActive: true },
+      { id: "role_3", title: "Backend Developer", department: "Technology & Development", vacancies: 1, isActive: true },
+      { id: "role_4", title: "Frontend Web Developer", department: "Technology & Development", vacancies: 1, isActive: true },
+      { id: "role_5", title: "Full-Stack Developer", department: "Technology & Development", vacancies: 1, isActive: true },
+      { id: "role_6", title: "UI/UX Designer", department: "Technology & Development", vacancies: 1, isActive: true },
+      { id: "role_7", title: "QA / Software Tester", department: "Technology & Development", vacancies: 1, isActive: true },
+      { id: "role_8", title: "Customer Support Team Leader", department: "Customer Support", vacancies: 1, isActive: true },
+      { id: "role_9", title: "Inbound Calling Executive", department: "Customer Support", vacancies: 1, isActive: true },
+      { id: "role_10", title: "Outbound Calling Executive", department: "Customer Support", vacancies: 1, isActive: true },
+      { id: "role_11", title: "Email & Chat Support Executive", department: "Customer Support", vacancies: 1, isActive: true },
+      { id: "role_12", title: "Complaint & Booking Coordinator", department: "Customer Support", vacancies: 1, isActive: true },
+      { id: "role_13", title: "Digital Marketing Manager", department: "Marketing & Growth", vacancies: 1, isActive: true },
+      { id: "role_14", title: "Social Media Manager", department: "Marketing & Growth", vacancies: 1, isActive: true },
+      { id: "role_15", title: "Graphic Designer & Video Editor", department: "Marketing & Growth", vacancies: 1, isActive: true },
+      { id: "role_16", title: "Performance Marketing Specialist (Meta & Google Ads)", department: "Marketing & Growth", vacancies: 1, isActive: true },
+      { id: "role_17", title: "Operations Manager", department: "Operations & Sales", vacancies: 1, isActive: true },
+      { id: "role_18", title: "Vendor / Technician Onboarding Executive", department: "Operations & Sales", vacancies: 1, isActive: true },
+      { id: "role_19", title: "Verification & Training Executive", department: "Operations & Sales", vacancies: 1, isActive: true },
+      { id: "role_20", title: "Business Development Executive", department: "Operations & Sales", vacancies: 1, isActive: true },
+    ];
+
+    const gharcareFields = [
+      {
+        id: "q_experience",
+        label: "Total Relevant Experience",
+        type: "select",
+        required: true,
+        options: ["Fresher / 0-1 Year", "1-2 Years", "2-4 Years", "4+ Years"],
+      },
+      {
+        id: "q_city",
+        label: "Current City & State",
+        type: "text",
+        required: true,
+        placeholder: "e.g. Patna, Bihar",
+      },
+      {
+        id: "q_linkedin",
+        label: "LinkedIn / Portfolio / GitHub URL",
+        type: "url",
+        required: false,
+        placeholder: "https://www.linkedin.com/in/...",
+      },
+      {
+        id: "q_joining",
+        label: "How soon can you join?",
+        type: "radio",
+        required: true,
+        options: ["Immediately", "Within 15 Days", "Within 30 Days", "Notice Period > 30 Days"],
+      },
+      {
+        id: "q_why_hire",
+        label: "Why should we hire you for this GharCare role?",
+        type: "textarea",
+        required: true,
+        placeholder: "Briefly describe your relevant experience and key achievements…",
+      },
+    ];
+
+    const insertedForm = await pool.query<{ id: number; title: string }>(
+      `insert into career_forms (
+        title, slug, department, employment_type, location, description, is_live, roles, fields
+      ) values ($1,$2,$3,$4,$5,$6,true,$7,$8)
+      on conflict (slug) do nothing
+      returning id, title`,
+      [
+        "GharCare Project – Recruitment Positions",
+        "gharcare-project-recruitment-2026",
+        "All 4 Departments (20 Openings)",
+        "Full-time",
+        "India / Hybrid & On-site",
+        "Select your preferred role from the 20 openings across Technology & Development, Customer Support, Marketing & Growth, and Operations & Sales. Note: These are HZ IT Company internal team roles.",
+        JSON.stringify(gharcareRoles),
+        JSON.stringify(gharcareFields),
+      ]
+    );
+
+    const seeded = insertedForm.rows[0];
+    if (seeded?.id) {
+      await pool.query(
+        `insert into notifications (type, title, message, form_id, is_published, metadata)
+         values ('career_form', $1, $2, $3, true, $4)`,
+        [
+          "GharCare Project Hiring: 20 Open Positions Live!",
+          "HZ IT Company is hiring across 4 departments (Technology & Development, Customer Support, Marketing & Growth, Operations & Sales). Click to select your role from the dropdown and apply.",
+          seeded.id,
+          JSON.stringify({ formTitle: seeded.title, rolesCount: 20 }),
+        ]
+      );
+    }
   }
 }
 
