@@ -91,11 +91,13 @@ export function Careers() {
   const departments = useMemo(() => {
     const set = new Set<string>();
     forms.forEach((f) => {
-      if (f.department?.trim()) set.add(f.department.trim());
-      if (Array.isArray(f.roles)) {
+      const hasRoleDepts = Array.isArray(f.roles) && f.roles.some((r) => r.isActive && r.department?.trim());
+      if (hasRoleDepts) {
         f.roles.forEach((r) => {
           if (r.isActive && r.department?.trim()) set.add(r.department.trim());
         });
+      } else if (f.department?.trim()) {
+        set.add(f.department.trim());
       }
     });
     return Array.from(set).sort();
@@ -185,8 +187,8 @@ export function Careers() {
       <section className="py-12">
         <div className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8">
           {/* Search & Filter Bar */}
-          <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 sm:p-5 mb-8 flex flex-col md:flex-row gap-3 md:items-center md:justify-between">
-            <div className="relative flex-1 max-w-md">
+          <div className="rounded-2xl bg-white border border-slate-200 shadow-sm p-4 sm:p-5 mb-8 flex flex-col gap-3">
+            <div className="relative w-full md:max-w-md">
               <Search size={16} className="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
                 type="text"
