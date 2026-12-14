@@ -11,7 +11,7 @@ import { requireAuth, requireAdmin, type AuthedRequest } from "../middleware/aut
 export const ordersRouter = Router();
 
 const createOrderSchema = z.object({
-  pricingId: z.number().int().positive(),
+  pricingId: z.coerce.number().int().positive(),
   name: z.string().min(2).max(120),
   email: z.string().email().max(254)
 });
@@ -81,7 +81,7 @@ ordersRouter.post("/orders", async (req, res, next) => {
 });
 
 const verifySchema = z.object({
-  orderId: z.number().int().positive(),
+  orderId: z.coerce.number().int().positive(),
   razorpayOrderId: z.string().min(1),
   razorpayPaymentId: z.string().min(1),
   razorpaySignature: z.string().min(1)

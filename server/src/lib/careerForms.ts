@@ -35,7 +35,7 @@ export const careerRoleSchema = z
     id: z.string().min(1).max(80),
     title: z.string().min(1).max(160),
     department: z.string().max(120).optional(),
-    vacancies: z.number().int().min(1).max(999).default(1),
+    vacancies: z.coerce.number().int().min(1).max(999).default(1),
     isActive: z.boolean().default(true),
   })
   .strict();

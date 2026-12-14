@@ -70,15 +70,17 @@ export function uploadFileToSignedUrlWithProgress(
   opts?: {
     onProgress?: (pct: number) => void;
     timeoutMs?: number;
+    contentType?: string;
   }
 ): Promise<void> {
   const timeoutMs = opts?.timeoutMs ?? 120_000;
+  const resolvedContentType = opts?.contentType || file.type || "application/octet-stream";
 
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open("PUT", signedUrl, true);
     xhr.timeout = timeoutMs;
-    xhr.setRequestHeader("Content-Type", file.type || "application/octet-stream");
+    xhr.setRequestHeader("Content-Type", resolvedContentType);
 
     xhr.upload.onprogress = (evt) => {
       if (!evt.lengthComputable) return;

@@ -883,7 +883,7 @@ const createNotificationSchema = z
     type: z.enum(["announcement", "career_form", "shortlist"]).default("announcement"),
     title: z.string().min(2).max(160),
     message: z.string().min(2).max(1500),
-    formId: z.number().int().positive().optional().nullable()
+    formId: z.coerce.number().int().positive().optional().nullable()
   })
   .strict();
 

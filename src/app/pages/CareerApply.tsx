@@ -19,6 +19,7 @@ import {
 import { Seo } from "../components/Seo";
 import { useAuth } from "../auth/AuthProvider";
 import { trackEvent } from "../analytics/track";
+import { supabase } from "../lib/supabase";
 import {
   createCareerUploadUrlAuthed,
   fetchPublicCareerForm,
@@ -193,9 +194,22 @@ export function CareerApply() {
       fileSize: file.size,
     });
 
-    await uploadFileToSignedUrlWithProgress(signed.signedUrl, file, {
-      onProgress: (pct) => setUploadProgress(`Uploading ${label || kind.toUpperCase()}… ${pct}%`),
-    });
+    try {
+      await uploadFileToSignedUrlWithProgress(signed.signedUrl, file, {
+        contentType,
+        onProgress: (pct) => setUploadProgress(`Uploading ${label || kind.toUpperCase()}… ${pct}%`),
+      });
+    } catch (uploadErr) {
+      // Fallback via Supabase JS storage client if raw XHR PUT encounters network/CORS issues
+      if (supabase && signed.bucket && signed.path && signed.token) {
+        const { error: sbErr } = await supabase.storage
+          .from(signed.bucket)
+          .uploadToSignedUrl(signed.path, signed.token, file, { contentType });
+        if (sbErr) throw sbErr;
+      } else {
+        throw uploadErr;
+      }
+    }
 
     return signed.path;
   }
@@ -306,13 +320,16 @@ export function CareerApply() {
 
       setUploadProgress("Submitting application…");
 
+      const numericFormId = Number(form.id);
+      const roleTitle = activeRoles.length > 0 ? selectedRole.trim() : form.title;
+
       await submitCareerApplyAuthed({
-        formId: form.id,
-        selectedRole: activeRoles.length > 0 ? selectedRole.trim() : form.title,
+        formId: Number.isFinite(numericFormId) && numericFormId > 0 ? numericFormId : undefined,
+        selectedRole: roleTitle || undefined,
         fullName: fullName.trim(),
         email: email.trim(),
         phone: phone.trim(),
-        position: activeRoles.length > 0 ? selectedRole.trim() : form.title,
+        position: roleTitle || undefined,
         resumeMode,
         resumePath,
         resumeText: resumeMode === "text" ? resumeText.trim() : undefined,
@@ -954,6 +971,13 @@ export function CareerApply() {
                   className="w-full rounded-xl border border-slate-300 px-4 py-2.5 text-sm text-slate-900 focus:border-blue-600 outline-none resize-y"
                 />
               </div>
+
+              {submitError ? (
+                <div className="rounded-2xl border border-rose-200 bg-rose-50 px-5 py-4 text-sm text-rose-800 flex items-center gap-2 shadow-sm">
+                  <AlertCircle size={16} className="shrink-0" />
+                  <span>{submitError}</span>
+                </div>
+              ) : null}
 
               <button
                 type="submit"

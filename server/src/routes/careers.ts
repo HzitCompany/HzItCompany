@@ -148,7 +148,7 @@ const createUploadUrlSchema = z
     kind: z.enum(["resume", "cv", "attachment"]),
     fileName: z.string().min(1).max(200),
     fileType: z.string().min(1).max(120),
-    fileSize: z.number().int().positive()
+    fileSize: z.coerce.number().int().positive()
   })
   .strict();
 
@@ -156,7 +156,13 @@ careersRouter.post("/upload-url", requireAuth, async (req: AuthedRequest, res, n
   try {
     const parsed = createUploadUrlSchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ ok: false, error: "Invalid request", details: parsed.error.flatten() });
+      const issue = parsed.error.issues[0];
+      const field = issue?.path?.length ? issue.path.join(".") : "payload";
+      return res.status(400).json({
+        ok: false,
+        error: `Invalid upload request (${field}: ${issue?.message ?? "check file details"})`,
+        details: parsed.error.flatten()
+      });
     }
 
     const userId = req.user?.sub;
@@ -208,12 +214,12 @@ careersRouter.post("/upload-url", requireAuth, async (req: AuthedRequest, res, n
 
 const applySchema = z
   .object({
-    formId: z.number().int().positive().optional(),
-    selectedRole: z.string().min(2).max(160).optional(),
-    fullName: z.string().min(2).max(120),
-    email: z.string().email().max(254),
-    phone: z.string().min(8).max(20),
-    position: z.string().min(2).max(160).optional(),
+    formId: z.coerce.number().int().positive().optional(),
+    selectedRole: z.string().trim().min(1).max(160).optional(),
+    fullName: z.string().trim().min(2).max(120),
+    email: z.string().trim().email().max(254),
+    phone: z.string().trim().min(8).max(30),
+    position: z.string().trim().min(1).max(160).optional(),
 
     // Optional legacy fields
     linkedinUrl: z.string().url().max(500).optional(),
@@ -225,11 +231,11 @@ const applySchema = z
     // Mandatory Resume (file or written) & CV (file or written)
     resumeMode: z.enum(["file", "text"]).default("file"),
     resumePath: z.string().max(800).optional(),
-    resumeText: z.string().max(20000).optional(),
+    resumeText: z.string().max(50000).optional(),
 
     cvMode: z.enum(["file", "text"]).default("file"),
     cvPath: z.string().max(800).optional(),
-    cvText: z.string().max(20000).optional(),
+    cvText: z.string().max(50000).optional(),
 
     answers: z.record(z.string(), z.unknown()).optional(),
     honeypot: z.string().max(200).optional()
@@ -252,7 +258,13 @@ careersRouter.post("/apply", requireAuth, async (req: AuthedRequest, res, next) 
 
     const parsed = applySchema.safeParse(req.body);
     if (!parsed.success) {
-      return res.status(400).json({ ok: false, error: "Invalid request", details: parsed.error.flatten() });
+      const issue = parsed.error.issues[0];
+      const field = issue?.path?.length ? issue.path.join(".") : "payload";
+      return res.status(400).json({
+        ok: false,
+        error: `Invalid request (${field}: ${issue?.message ?? "check your inputs"})`,
+        details: parsed.error.flatten()
+      });
     }
 
     const userId = req.user?.sub;
