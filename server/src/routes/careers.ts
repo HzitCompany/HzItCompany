@@ -457,7 +457,198 @@ careersRouter.post("/apply", requireAuth, async (req: AuthedRequest, res, next) 
       ).catch(() => undefined);
     }
 
+    if (formId && supabaseUid) {
+      await query(
+        "delete from career_form_drafts where supabase_uid = $1 and form_id = $2",
+        [supabaseUid, formId]
+      ).catch(() => undefined);
+    }
+
     return res.json({ ok: true, id: applicationId });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+const upsertDraftSchema = z
+  .object({
+    selectedRole: z.string().max(160).optional(),
+    fullName: z.string().max(120).optional(),
+    email: z.string().max(254).optional(),
+    phone: z.string().max(30).optional(),
+    message: z.string().max(5000).optional(),
+    resumeMode: z.enum(["file", "text"]).optional(),
+    resumeText: z.string().max(50000).optional(),
+    resumePath: z.string().max(800).optional(),
+    resumeFileName: z.string().max(240).optional(),
+    cvMode: z.enum(["file", "text"]).optional(),
+    cvText: z.string().max(50000).optional(),
+    cvPath: z.string().max(800).optional(),
+    cvFileName: z.string().max(240).optional(),
+    answers: z.record(z.string(), z.unknown()).optional(),
+    attachmentMeta: z
+      .record(
+        z.string(),
+        z.object({
+          path: z.string().max(800).optional(),
+          fileName: z.string().max(240)
+        })
+      )
+      .optional(),
+    filledCount: z.coerce.number().int().min(0).max(500).optional(),
+    totalCount: z.coerce.number().int().min(0).max(500).optional()
+  })
+  .strict();
+
+// Authed: List all active incomplete career form drafts for the current user (kept >= 5 days; default 7 days)
+careersRouter.get("/drafts", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!req.user?.id) throw new HttpError(401, "Unauthorized", true);
+    await getSchemaStatus();
+
+    await query("delete from career_form_drafts where expires_at < now()").catch(() => undefined);
+
+    const rows = await query<{
+      id: number;
+      created_at: string;
+      updated_at: string;
+      expires_at: string;
+      form_id: number;
+      form_title: string;
+      form_slug: string | null;
+      is_live: boolean | null;
+      draft_data: Record<string, unknown>;
+    }>(
+      [
+        "select d.id, d.created_at, d.updated_at, d.expires_at, d.form_id,",
+        "       coalesce(cf.title, d.form_title) as form_title,",
+        "       coalesce(cf.slug, d.form_slug) as form_slug,",
+        "       cf.is_live, d.draft_data",
+        "from career_form_drafts d",
+        "left join career_forms cf on cf.id = d.form_id",
+        "where d.supabase_uid = $1 and d.expires_at >= now()",
+        "order by d.updated_at desc",
+        "limit 50"
+      ].join("\n"),
+      [req.user.id]
+    );
+
+    return res.json({ ok: true, items: rows });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Authed: Fetch saved draft for a specific form
+careersRouter.get("/drafts/:formId", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!req.user?.id) throw new HttpError(401, "Unauthorized", true);
+    const formId = Number(req.params.formId);
+    if (!Number.isFinite(formId) || formId <= 0) {
+      return res.status(400).json({ ok: false, error: "Invalid form ID" });
+    }
+
+    const rows = await query<{
+      id: number;
+      created_at: string;
+      updated_at: string;
+      expires_at: string;
+      form_id: number;
+      form_title: string;
+      form_slug: string | null;
+      draft_data: Record<string, unknown>;
+    }>(
+      `select id, created_at, updated_at, expires_at, form_id, form_title, form_slug, draft_data
+       from career_form_drafts
+       where supabase_uid = $1 and form_id = $2 and expires_at >= now()
+       limit 1`,
+      [req.user.id, formId]
+    );
+
+    return res.json({ ok: true, draft: rows[0] ?? null });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Authed: Upsert (auto-backup) incomplete career form draft (retains for 7 days >= 5 days)
+careersRouter.put("/drafts/:formId", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    const userId = req.user?.sub ?? null;
+    const supabaseUid = req.user?.id;
+    if (!supabaseUid) throw new HttpError(401, "Unauthorized", true);
+
+    const formId = Number(req.params.formId);
+    if (!Number.isFinite(formId) || formId <= 0) {
+      return res.status(400).json({ ok: false, error: "Invalid form ID" });
+    }
+
+    const parsed = upsertDraftSchema.safeParse(req.body);
+    if (!parsed.success) {
+      return res.status(400).json({ ok: false, error: "Invalid draft payload" });
+    }
+
+    const formRows = await query<{ id: number; title: string; slug: string }>(
+      "select id, title, slug from career_forms where id = $1 limit 1",
+      [formId]
+    );
+    const form = formRows[0];
+    if (!form) {
+      return res.status(404).json({ ok: false, error: "Career form not found" });
+    }
+
+    // Security check: ensure any stored paths inside draft belong strictly to this user
+    const allowedPrefix = userId ? `career/${userId}/` : "";
+    const d = { ...parsed.data };
+    if (d.resumePath && (!allowedPrefix || !d.resumePath.startsWith(allowedPrefix) || d.resumePath.includes(".."))) {
+      delete d.resumePath;
+      delete d.resumeFileName;
+    }
+    if (d.cvPath && (!allowedPrefix || !d.cvPath.startsWith(allowedPrefix) || d.cvPath.includes(".."))) {
+      delete d.cvPath;
+      delete d.cvFileName;
+    }
+
+    const savedRows = await query<{ updated_at: string; expires_at: string }>(
+      `insert into career_form_drafts (
+         supabase_uid, user_id, form_id, form_title, form_slug, draft_data, updated_at, expires_at
+       ) values ($1, $2, $3, $4, $5, $6::jsonb, now(), now() + interval '7 days')
+       on conflict (supabase_uid, form_id) do update
+       set user_id = coalesce(excluded.user_id, career_form_drafts.user_id),
+           form_title = excluded.form_title,
+           form_slug = excluded.form_slug,
+           draft_data = excluded.draft_data,
+           updated_at = now(),
+           expires_at = now() + interval '7 days'
+       returning updated_at, expires_at`,
+      [supabaseUid, userId, form.id, form.title, form.slug, JSON.stringify(d)]
+    );
+
+    return res.json({
+      ok: true,
+      updatedAt: savedRows[0]?.updated_at,
+      expiresAt: savedRows[0]?.expires_at
+    });
+  } catch (err) {
+    return next(err);
+  }
+});
+
+// Authed: Discard a saved draft
+careersRouter.delete("/drafts/:formId", requireAuth, async (req: AuthedRequest, res, next) => {
+  try {
+    if (!req.user?.id) throw new HttpError(401, "Unauthorized", true);
+    const formId = Number(req.params.formId);
+    if (!Number.isFinite(formId) || formId <= 0) {
+      return res.status(400).json({ ok: false, error: "Invalid form ID" });
+    }
+
+    await query("delete from career_form_drafts where supabase_uid = $1 and form_id = $2", [
+      req.user.id,
+      formId
+    ]);
+
+    return res.json({ ok: true });
   } catch (err) {
     return next(err);
   }

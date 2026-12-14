@@ -1,10 +1,19 @@
-﻿import { useEffect, useRef, useState } from "react";
+﻿import { useEffect, useMemo, useRef, useState } from "react";
+import { Link } from "react-router";
 import { motion, AnimatePresence } from "motion/react";
-import { Pencil, X, Save, ChevronDown, ChevronUp } from "lucide-react";
+import { Pencil, X, Save, ChevronDown, ChevronUp, Clock, FileText, ArrowRight, Trash2, CheckCircle2 } from "lucide-react";
 
 import { Seo } from "../components/Seo";
 import { useAuth } from "../auth/AuthProvider";
 import { fetchMySubmissions, updateSubmission, type SubmissionItem } from "../services/submissionsService";
+import {
+  CAREER_DRAFT_ACTIVE_WINDOW_MS,
+  deleteCareerFormDraft,
+  fetchMyCareerDrafts,
+  listLocalCareerDrafts,
+  removeLocalCareerDraft,
+  type CareerDraftRecord,
+} from "../services/careersService";
 import { CmsSlot } from "../components/cms/CmsBlocks";
 
 function formatDate(d: string) {
@@ -163,9 +172,131 @@ function EditForm({
   );
 }
 
+function fileBaseName(path?: unknown): string | null {
+  if (typeof path !== "string" || !path.trim()) return null;
+  return path.split("/").pop() ?? path;
+}
+
+function CareerSubmissionDetails({ data }: { data: Record<string, any> }) {
+  const answerEntries =
+    data.answers && typeof data.answers === "object" && !Array.isArray(data.answers)
+      ? Object.entries(data.answers as Record<string, any>)
+      : [];
+  const resumeFile = fileBaseName(data.resumePath);
+  const cvFile = fileBaseName(data.cvPath);
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2">
+        {data.position ? (
+          <span className="inline-flex items-center rounded-full bg-blue-50 border border-blue-200 px-3 py-1 text-xs font-semibold text-blue-800">
+            {String(data.position)}
+          </span>
+        ) : null}
+        {data.formTitle ? (
+          <span className="text-xs font-medium text-gray-500">{String(data.formTitle)}</span>
+        ) : null}
+      </div>
+
+      {/* Candidate Summary */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-xl border border-gray-200 bg-white p-3.5 text-sm">
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Full Name</div>
+          <div className="mt-0.5 font-medium text-gray-900">{String(data.fullName || "—")}</div>
+        </div>
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Email</div>
+          <div className="mt-0.5 text-gray-800 break-all">{String(data.email || "—")}</div>
+        </div>
+        <div>
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Phone</div>
+          <div className="mt-0.5 text-gray-800">{String(data.phone || "—")}</div>
+        </div>
+      </div>
+
+      {/* Resume & CV Summary */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div className="rounded-xl border border-gray-200 bg-white p-3.5">
+          <div className="text-[11px] font-bold uppercase tracking-wide text-gray-500 flex items-center gap-1.5">
+            <FileText size={13} className="text-blue-600" /> Resume
+          </div>
+          <div className="mt-1 text-xs text-gray-700 flex items-center gap-1.5 break-all">
+            <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
+            <span>
+              {resumeFile
+                ? `Uploaded: ${resumeFile}`
+                : data.hasWrittenResume || data.resumeMode === "text"
+                  ? "Written Resume Submitted"
+                  : "Submitted"}
+            </span>
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-gray-200 bg-white p-3.5">
+          <div className="text-[11px] font-bold uppercase tracking-wide text-gray-500 flex items-center gap-1.5">
+            <FileText size={13} className="text-indigo-600" /> CV
+          </div>
+          <div className="mt-1 text-xs text-gray-700 flex items-center gap-1.5 break-all">
+            <CheckCircle2 size={13} className="text-emerald-600 shrink-0" />
+            <span>
+              {cvFile
+                ? `Uploaded: ${cvFile}`
+                : data.hasWrittenCv || data.cvMode === "text"
+                  ? "Written CV Submitted"
+                  : "Submitted"}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Clean Custom Form Answers (matches Admin Inspect view) */}
+      {answerEntries.length > 0 ? (
+        <div>
+          <div className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-2">
+            Your Form Answers
+          </div>
+          <div className="divide-y divide-gray-100 rounded-xl border border-gray-200 bg-white">
+            {answerEntries.map(([k, entry]) => {
+              const rawVal = entry?.value;
+              const isFileVal = typeof rawVal === "string" && rawVal.startsWith("career/");
+              return (
+                <div key={k} className="p-3">
+                  <div className="text-xs font-semibold text-gray-500">{entry?.label ?? k}</div>
+                  <div className="mt-0.5 text-sm text-gray-900 whitespace-pre-wrap break-words">
+                    {isFileVal
+                      ? `Uploaded file: ${fileBaseName(rawVal)}`
+                      : Array.isArray(rawVal)
+                        ? rawVal.join(", ")
+                        : typeof rawVal === "boolean"
+                          ? rawVal
+                            ? "Yes"
+                            : "No"
+                          : String(rawVal ?? "—")}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
+
+      {data.message ? (
+        <div>
+          <div className="text-xs font-bold uppercase tracking-wide text-gray-500 mb-1">Additional Note</div>
+          <div className="rounded-xl border border-gray-200 bg-white p-3 text-sm text-gray-800 whitespace-pre-wrap">
+            {String(data.message)}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 export function Submissions() {
   const { isAuthed, user } = useAuth();
   const [items, setItems] = useState<SubmissionItem[]>([]);
+  const [drafts, setDrafts] = useState<CareerDraftRecord[]>([]);
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<number | null>(null);
@@ -176,23 +307,83 @@ export function Submissions() {
     // Always clear stale data first — prevents previous user's submissions
     // from showing while the new user's fetch is in progress.
     setItems([]);
+    setDrafts([]);
     setFetchError(null);
 
-    if (!isAuthed) {
+    if (!isAuthed || !user?.id) {
       setLoading(false);
       return;
     }
 
     let mounted = true;
     setLoading(true);
+    const localDrafts = listLocalCareerDrafts(user.id);
+    if (localDrafts.length > 0) setDrafts(localDrafts);
 
-    fetchMySubmissions()
-      .then((r) => { if (mounted) setItems(r.items ?? []); })
-      .catch((e: any) => { if (mounted) setFetchError(e?.message ?? "Failed to load submissions"); })
-      .finally(() => { if (mounted) setLoading(false); });
+    Promise.all([
+      fetchMySubmissions(),
+      fetchMyCareerDrafts().catch(() => ({ ok: true as const, items: [] as CareerDraftRecord[] })),
+    ])
+      .then(([subRes, draftRes]) => {
+        if (!mounted) return;
+        setItems(subRes.items ?? []);
 
-    return () => { mounted = false; };
+        // Merge local and server drafts per form_id (picking whichever updated_at is newer)
+        const byFormId = new Map<number, CareerDraftRecord>();
+        for (const d of [...(draftRes.items ?? []), ...localDrafts]) {
+          const fid = Number(d.form_id);
+          if (!Number.isFinite(fid) || fid <= 0) continue;
+          const prev = byFormId.get(fid);
+          if (!prev || new Date(d.updated_at).getTime() > new Date(prev.updated_at).getTime()) {
+            byFormId.set(fid, { ...d, form_id: fid });
+          }
+        }
+        setDrafts(
+          Array.from(byFormId.values()).sort(
+            (a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime()
+          )
+        );
+      })
+      .catch((e: any) => {
+        if (mounted) setFetchError(e?.message ?? "Failed to load submissions");
+      })
+      .finally(() => {
+        if (mounted) setLoading(false);
+      });
+
+    return () => {
+      mounted = false;
+    };
   }, [isAuthed, user?.id]);
+
+  // Auto-advance the 5-minute timer so an active draft automatically moves into "Not Filled Yet"
+  useEffect(() => {
+    if (drafts.length === 0) return;
+    const hasUnderFiveMin = drafts.some(
+      (d) => nowMs - new Date(d.updated_at).getTime() < CAREER_DRAFT_ACTIVE_WINDOW_MS
+    );
+    if (!hasUnderFiveMin) return;
+    const timer = window.setInterval(() => setNowMs(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, [drafts, nowMs]);
+
+  const { notFilledYetDrafts, recentActiveDrafts } = useMemo(() => {
+    const moved: CareerDraftRecord[] = [];
+    const active: CareerDraftRecord[] = [];
+    for (const d of drafts) {
+      const ageMs = nowMs - new Date(d.updated_at).getTime();
+      if (ageMs >= CAREER_DRAFT_ACTIVE_WINDOW_MS) moved.push(d);
+      else active.push(d);
+    }
+    return { notFilledYetDrafts: moved, recentActiveDrafts: active };
+  }, [drafts, nowMs]);
+
+  async function handleDiscardDraft(formId: number) {
+    if (!window.confirm("Discard this saved incomplete application draft?")) return;
+    setDrafts((prev) => prev.filter((d) => Number(d.form_id) !== Number(formId)));
+    if (user?.id) removeLocalCareerDraft(user.id, formId);
+    deleteCareerFormDraft(formId).catch(() => undefined);
+  }
 
   const handleSaved = (item: SubmissionItem, updatedFields: Record<string, string>) => {
     setItems((prev) =>
@@ -242,7 +433,103 @@ export function Submissions() {
 
       {/* Content */}
       <section className="py-16 bg-gray-50">
-        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8">
+        <div className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 space-y-8">
+          {/* Active 5-minute pause banner (moves to Not Filled Yet after 5 minutes) */}
+          {recentActiveDrafts.length > 0 ? (
+            <div className="rounded-2xl border border-blue-200 bg-blue-50 px-5 py-4 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3">
+                <Clock size={18} className="text-blue-600 shrink-0 mt-0.5" />
+                <div>
+                  <div className="text-sm font-bold text-blue-950">
+                    Active Form Session ({recentActiveDrafts.length})
+                  </div>
+                  <div className="text-xs text-blue-800 mt-0.5">
+                    Your recent form data stays intact in the tab for 5 minutes and then automatically moves into <strong>Not Filled Yet</strong> below (saved for 7 days).
+                  </div>
+                </div>
+              </div>
+              <Link
+                to={`/careers/apply/${recentActiveDrafts[0].form_slug || recentActiveDrafts[0].form_id}`}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-700 shrink-0"
+              >
+                Continue Now <ArrowRight size={13} />
+              </Link>
+            </div>
+          ) : null}
+
+          {/* Not Filled Yet — Saved Incomplete Career Form Drafts (after 5 minutes, kept 7 days >= 5 days) */}
+          {notFilledYetDrafts.length > 0 ? (
+            <div className="bg-white rounded-3xl border border-amber-200 overflow-hidden shadow-lg">
+              <div className="bg-amber-50/90 border-b border-amber-200 px-6 py-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <div className="text-xs font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+                    <Clock size={13} /> Not Filled Yet • Auto-Backed Up
+                  </div>
+                  <h2 className="text-lg font-bold text-gray-900 font-poppins">
+                    Saved Incomplete Applications ({notFilledYetDrafts.length})
+                  </h2>
+                  <p className="text-xs text-gray-600 mt-0.5">
+                    Stopped midway due to internet drop or closing the tab? Continue right where you left off (saved safely for 7 days).
+                  </p>
+                </div>
+              </div>
+
+              <div className="divide-y divide-amber-100">
+                {notFilledYetDrafts.map((draft) => {
+                  const dd = draft.draft_data ?? {};
+                  const filled = Number(dd.filledCount ?? 0);
+                  const total = Number(dd.totalCount ?? 0);
+                  return (
+                    <div
+                      key={draft.form_id}
+                      className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 hover:bg-amber-50/30 transition-colors"
+                    >
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="inline-flex items-center rounded-full border border-amber-300 bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                            Not Filled Yet
+                          </span>
+                          {dd.selectedRole ? (
+                            <span className="inline-flex items-center rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[11px] font-semibold text-blue-800">
+                              {dd.selectedRole}
+                            </span>
+                          ) : null}
+                          {total > 0 ? (
+                            <span className="text-xs font-semibold text-gray-600">
+                              {filled} / {total} fields filled
+                            </span>
+                          ) : null}
+                        </div>
+                        <div className="text-sm font-bold text-gray-900 truncate">{draft.form_title}</div>
+                        <div className="text-xs text-gray-500">
+                          Last saved: {formatDate(draft.updated_at)} • Kept until:{" "}
+                          {new Date(draft.expires_at).toLocaleDateString("en-IN", { dateStyle: "medium" })}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <Link
+                          to={`/careers/apply/${draft.form_slug || draft.form_id}`}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-blue-600 px-4 py-2.5 text-xs font-semibold text-white hover:bg-blue-700 shadow-sm transition-all"
+                        >
+                          Continue Filling <ArrowRight size={13} />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => handleDiscardDraft(draft.form_id)}
+                          title="Discard draft"
+                          className="inline-flex items-center rounded-xl border border-gray-200 bg-white p-2 text-gray-500 hover:text-rose-600 hover:border-rose-200 transition-colors"
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
           <motion.div initial={{ opacity: 0, y: 18 }} whileInView={{ opacity: 1, y: 0 }} viewport={{ once: true }}>
             <div className="bg-white rounded-3xl border border-gray-200 overflow-hidden shadow-xl">
               {fetchError ? (
@@ -253,7 +540,7 @@ export function Submissions() {
                 <div className="p-6 text-gray-500 text-sm">Loading your submissions...</div>
               ) : items.length === 0 ? (
                 <div className="p-8 text-center">
-                  <p className="text-gray-500 text-sm">No submissions yet.</p>
+                  <p className="text-gray-500 text-sm">No completed submissions yet.</p>
                   <div className="mt-4 flex flex-col sm:flex-row gap-3 justify-center">
                     <a href="/contact" className="px-5 py-2.5 rounded-xl border border-blue-600 text-blue-700 text-sm font-semibold hover:bg-blue-50 transition-all">
                       Send a message
@@ -277,7 +564,7 @@ export function Submissions() {
                         ? data.subject || data.name || "Contact"
                         : item.type === "hire"
                           ? data.projectName || "Hire Us"
-                          : data.role || "Career";
+                          : data.position || data.formTitle || data.role || "Career";
 
                     const subtitle =
                       item.type === "contact"
@@ -286,7 +573,9 @@ export function Submissions() {
                           ? (Array.isArray(data.services)
                               ? data.services.slice(0, 2).join(", ")
                               : data.services || data.email)
-                          : data.email;
+                          : data.formTitle
+                            ? `${data.formTitle} • ${data.email}`
+                            : data.email;
 
                     const statusLabel = formatStatus(item.status);
                     const typeLabel = item.type === "hire" ? "Hire Us" : item.type === "contact" ? "Contact" : "Career";
@@ -370,25 +659,31 @@ export function Submissions() {
                               className="overflow-hidden"
                             >
                               <div className="px-5 sm:px-6 pb-5 border-t border-gray-100 pt-4 bg-gray-50/60">
-                                <div className="text-xs font-semibold text-gray-500 mb-3 uppercase tracking-wide">Submission Details</div>
-                                <dl className="space-y-2">
-                                  {Object.entries(data)
-                                    .filter(([k]) => !["adminStatus", "honeypot"].includes(k))
-                                    .map(([k, v]) => (
-                                      <div key={k} className="grid grid-cols-[140px_1fr] gap-2 text-sm">
-                                        <dt className="font-medium text-gray-500 capitalize shrink-0">
-                                          {k.replace(/([A-Z])/g, " $1")}
-                                        </dt>
-                                        <dd className="text-gray-800 break-words">
-                                          {Array.isArray(v)
-                                            ? v.join(", ")
-                                            : typeof v === "object" && v
-                                              ? JSON.stringify(v)
-                                              : String(v ?? "")}
-                                        </dd>
-                                      </div>
-                                    ))}
-                                </dl>
+                                <div className="text-xs font-semibold text-gray-500 mb-3 uppercase tracking-wide">
+                                  {item.type === "career" ? "Career Application Summary" : "Submission Details"}
+                                </div>
+                                {item.type === "career" ? (
+                                  <CareerSubmissionDetails data={data} />
+                                ) : (
+                                  <dl className="space-y-2">
+                                    {Object.entries(data)
+                                      .filter(([k]) => !["adminStatus", "honeypot"].includes(k))
+                                      .map(([k, v]) => (
+                                        <div key={k} className="grid grid-cols-[140px_1fr] gap-2 text-sm">
+                                          <dt className="font-medium text-gray-500 capitalize shrink-0">
+                                            {k.replace(/([A-Z])/g, " $1")}
+                                          </dt>
+                                          <dd className="text-gray-800 break-words">
+                                            {Array.isArray(v)
+                                              ? v.join(", ")
+                                              : typeof v === "object" && v
+                                                ? JSON.stringify(v)
+                                                : String(v ?? "")}
+                                          </dd>
+                                        </div>
+                                      ))}
+                                  </dl>
+                                )}
                                 {!editable && item.type !== "career" ? (
                                   <p className="mt-3 text-xs text-gray-400">
                                     This submission is under review and can no longer be edited.

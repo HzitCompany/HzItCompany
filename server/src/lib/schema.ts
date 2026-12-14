@@ -108,6 +108,20 @@ export async function ensureCareerFeaturesSchema() {
       metadata jsonb not null default '{}'::jsonb
     )`,
     `create index if not exists idx_notifications_published_created on notifications (is_published, created_at desc)`,
+    `create table if not exists career_form_drafts (
+      id bigserial primary key,
+      created_at timestamptz not null default now(),
+      updated_at timestamptz not null default now(),
+      expires_at timestamptz not null default (now() + interval '7 days'),
+      supabase_uid text not null,
+      user_id bigint null references users(id) on delete set null,
+      form_id bigint not null references career_forms(id) on delete cascade,
+      form_title text not null,
+      form_slug text null,
+      draft_data jsonb not null default '{}'::jsonb,
+      unique (supabase_uid, form_id)
+    )`,
+    `create index if not exists idx_career_form_drafts_uid_updated on career_form_drafts (supabase_uid, updated_at desc)`,
     `do $$ begin
       if to_regclass('public.career_applications') is not null then
         alter table career_applications add column if not exists form_id bigint null references career_forms(id) on delete set null;
